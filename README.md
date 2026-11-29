@@ -81,7 +81,7 @@ Both skills work conversationally with Codex and Claude Code. You can also provi
 
 **Steam:** Game Curator collects data read-only using compatible browser tools in Codex Desktop or Claude Code in the Claude desktop app (built-in browsers or Chrome integrations). Sign in yourself when needed. Collection can be partial. Other runtimes, including standalone CLI sessions, may lack browser access; you can still use existing data or your own gaming history.
 
-**Goodreads:** Request and download your CSV from Goodreads' [Import/Export page](https://www.goodreads.com/review/import), then give your AI the file. The optional importer uses Python 3. See the [Goodreads workflow](skills/book-curator/references/goodreads.md). Amazon Kindle and Audible are not automated integrations. A Goodreads to-read shelf indicates interest, not necessarily ownership.
+**Goodreads:** Request and download your CSV from Goodreads' [Import/Export page](https://www.goodreads.com/review/import), then give your AI the file. The optional importer uses Python 3. See the [Goodreads workflow](skills/book-curator/references/goodreads.md). Amazon Kindle and Audible have no built-in integration; with your explicit consent, the curator may try read-only, ad hoc access to your own account where your tools permit it, may stop at any access restriction, and works from files or notes you provide instead. Amazon once showed an AI-access restriction notice, which is a historical observation, not a statement of current policy. A Goodreads to-read shelf indicates interest, not necessarily ownership.
 
 Your curator can also research current prices, past discounts and book promotions using accessible public sources when needed.
 

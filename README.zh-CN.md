@@ -81,7 +81,7 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 **Steam：** Game Curator 使用 Codex Desktop 或 Claude 桌面应用中 Claude Code 的兼容浏览器工具（内置浏览器或 Chrome 集成），以只读方式采集数据。需要登录时，请自行登录。采集结果可能不完整。其他运行环境（包括独立的命令行会话）可能无法访问浏览器；你仍然可以使用现有数据或自己的游玩记录。
 
-**Goodreads：** 在 Goodreads 的[导入／导出页面](https://www.goodreads.com/review/import)申请并下载 CSV 文件，然后将文件提供给 AI。可选的导入工具使用 Python 3。参见 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 不提供自动化集成。Goodreads 的待读书架只代表阅读意向，并不一定意味着你已经拥有这些书。
+**Goodreads：** 在 Goodreads 的[导入／导出页面](https://www.goodreads.com/review/import)申请并下载 CSV 文件，然后将文件提供给 AI。可选的导入工具使用 Python 3。参见 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 没有内置集成；在你明确同意后，AI 可在工具允许的范围内，对你自己的账号尝试只读的临时访问，遇到任何访问限制即会停止，并改用你提供的文件或笔记。Amazon 曾显示限制 AI 访问的通知，这只是历史观察，不代表当前政策。Goodreads 的待读书架只代表阅读意向，并不一定意味着你已经拥有这些书。
 
 需要时，你的顾问也可以利用可访问的公开来源查询当前价格、历史折扣和图书促销活动。
 
