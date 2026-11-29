@@ -81,7 +81,7 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 **Steam：** Game Curator 使用 Codex Desktop 或 Claude 桌面應用程式中 Claude Code 的相容瀏覽器工具（內建瀏覽器或 Chrome 整合功能），以唯讀方式擷取資料。需要登入時，請自行登入。擷取結果可能不完整。其他執行環境（包括獨立的命令列工作階段）可能無法存取瀏覽器；你仍然可以使用現有資料或自己的遊玩紀錄。
 
-**Goodreads：** 在 Goodreads 的[匯入／匯出頁面](https://www.goodreads.com/review/import)申請並下載 CSV 檔案，再將檔案提供給 AI。選用的匯入工具使用 Python 3。請參閱 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 不提供自動化整合。Goodreads 的待讀書架只代表閱讀意願，並不一定表示你已經擁有這些書。
+**Goodreads：** 在 Goodreads 的[匯入／匯出頁面](https://www.goodreads.com/review/import)申請並下載 CSV 檔案，再將檔案提供給 AI。選用的匯入工具使用 Python 3。請參閱 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 沒有內建整合；在你明確同意後，AI 可在工具允許的範圍內，對你自己的帳號嘗試唯讀的臨時存取，遇到任何存取限制即會停止，並改用你提供的檔案或筆記。Amazon 曾顯示限制 AI 存取的通知，這只是歷史觀察，不代表目前政策。Goodreads 的待讀書架只代表閱讀意願，並不一定表示你已經擁有這些書。
 
 需要時，你的顧問也可以利用可存取的公開來源查詢目前價格、歷史折扣和圖書優惠活動。
 
