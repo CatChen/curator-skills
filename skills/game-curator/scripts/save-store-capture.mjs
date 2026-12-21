@@ -154,10 +154,8 @@ export function validateStoreEnvelope(input, {expectCount, maxWarnings = 19} = {
     if (!(count(d.pagesVisited) && d.pagesVisited >= 1 && d.pagesPending === 0)) errors.push('coverage complete needs diagnostics.pagesVisited >= 1 and pagesPending 0');
     if (d.filters !== 'none') errors.push('coverage complete needs diagnostics.filters "none" (an unfiltered view)');
     // The page's own stated count is the independent criterion. A source that shows no count cannot be proven complete: declare partial instead.
-    // One exception: Epic's order history shows no count and one order can hold several items, so its own pagination ending with an explicit
-    // end marker (a null next-page token) is accepted instead, attested as listExhausted. It covers the list that was paged, nothing else.
-    if (d.listExhausted === true) { /* the paged list ended by its own marker */ }
-    else if (!count(d.expectedCount)) errors.push('coverage complete needs diagnostics.expectedCount, the count the page itself showed; if the page shows none, declare partial');
+    // listExhausted never grants complete: it records only that one paged list ended by its own marker (a Purchases-list diagnostic).
+    if (!count(d.expectedCount)) errors.push('coverage complete needs diagnostics.expectedCount, the count the page itself showed; if the page shows none, declare partial');
     else if (d.expectedCount !== records.length) errors.push(`coverage complete but expectedCount ${d.expectedCount} differs from ${records.length} unique records`);
     if (`${store}/${source}` === 'gog/library' && d.hiddenIncluded !== true) errors.push('a GOG library is complete only when hidden entries were included (diagnostics.hiddenIncluded true)');
   }

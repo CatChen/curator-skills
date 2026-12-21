@@ -559,66 +559,131 @@ t('[round 3] account-change archiving is per file: a same-alias stronger incumbe
 });
 
 
-// ---- [endpoint] the Epic order-history page script and the end-marker completeness rule (synthetic responses; not the live site) ------------------
+// ---- [endpoint] the Epic order-history page script (run in a vm with stubbed fetch; synthetic responses, never the live site) ----------------------
 const epicScript = fs.readFileSync(path.join(scripts, 'claude-code/epic-orders-page.js'), 'utf8');
-async function runEpicPage(pages, optionsLiteral, {failAt} = {}) {
-  const requests = [];
+function epicCtx(pages, {origin = 'https://accounts.epicgames.com', pathname = '/account/transactions/purchases', failAt, redirectAt} = {}) {
+  const requests = [], downloads = [], revoked = [];
   const fetchStub = async url => {
     requests.push(url);
     const tok = new URL(url, 'https://accounts.example').searchParams.get('nextPageToken');
     const i = tok ? Number(tok.split('-')[1]) : 0;
-    if (failAt === i) return {ok: false, status: 500, json: async () => ({})};
-    return {ok: true, status: 200, json: async () => pages[i]};
+    if (failAt === i) return {ok: false, status: 500, redirected: false, json: async () => ({})};
+    if (redirectAt === i) return {ok: true, status: 200, redirected: true, json: async () => ({})};
+    const page = typeof pages === 'function' ? pages(i) : pages[i];
+    return {ok: true, status: 200, redirected: false, json: async () => page};
   };
-  const downloads = [];
-  const ctx = vm.createContext({fetch: fetchStub, setTimeout, Date, Blob, URL: {createObjectURL: b => (downloads.push(b), 'blob:x')}, JSON, Promise, encodeURIComponent, Number, Set,
+  // Delays collapse to 0 and the ten-minute retention timer never fires, so the test neither waits nor keeps the process alive.
+  const timer = (f, ms) => (ms >= 60000 ? 0 : setTimeout(f, 0));
+  const ctx = vm.createContext({fetch: fetchStub, setTimeout: timer, Date, Blob, JSON, Promise, encodeURIComponent, Number, Set, Array, Object,
+    URL: {createObjectURL: b => (downloads.push(b), `blob:${downloads.length}`), revokeObjectURL: u => revoked.push(u)}, location: {origin, pathname},
     document: {createElement: () => ({click() {}, remove() {}}), body: {appendChild() {}}}});
   ctx.window = ctx;
-  const src = epicScript.replace(/await window\.__gcEpicRun\(\{alias: ''\}\);\s*$/, `return await window.__gcEpicRun(${optionsLiteral});`);
-  const out = await vm.runInContext(`(async () => { ${src} })()`, ctx);
-  return {out, requests, downloads, ctx};
+  vm.runInContext(epicScript.replace(/await window\.__gcEpicRun\(\{alias: ''\}\);\s*$/, ''), ctx);
+  return {requests, downloads, revoked, ctx, run: lit => vm.runInContext(`window.__gcEpicRun(${lit})`, ctx)};
 }
 const mkOrder = (n, o = {}) => ({orderType: 'PURCHASE', orderId: `F${String(n).padStart(17, '0')}`, createdAtMillis: Date.UTC(2026, 0, 1) + n * 86400000,
   items: [{description: `Fixture Game ${n}`, quantity: 1, amount: 1999, currency: 'USD', offerId: `offer${n}`, namespace: 'ns', giftRecipient: ''}],
   promotions: [{type: 'PROMOTION_RULE', amount: 1999}], transactions: [], total: {amount: 0}, ...o});
-const epicPages = () => [
-  {orders: [mkOrder(3), {...mkOrder(2), items: [mkOrder(2).items[0], {...mkOrder(2).items[0], description: 'Fixture Pack Bundle', offerId: 'offerB'}]}], nextPageToken: 'tok-1'},
-  {orders: [mkOrder(1, {orderType: 'REFUND', promotions: []}), mkOrder(0, {total: {amount: 500}, promotions: []})], nextPageToken: null},
-];
+const itemOf = (n, extra = {}) => ({...mkOrder(n).items[0], ...extra});
+const twoPages = orders => [{orders: orders.slice(0, 2), nextPageToken: 'tok-1'}, {orders: orders.slice(2), nextPageToken: null}];
+const A = "({alias: 'fixture-epic'})";
+
 await (async () => {
-  const a = await runEpicPage(epicPages(), "({alias: 'fixture-epic', tabsChecked: true, deliver: 'download'})");
-  assert.equal(a.out.done, true); assert.equal(a.out.orders, 4); assert.equal(a.out.records, 5); assert.equal(a.out.pages, 2); assert.equal(a.out.coverage, 'complete');
-  assert.ok(a.requests.every(u => u.startsWith('/account/v2/payment/ajaxGetOrderHistory?') && !/method|POST/.test(u)), 'same-origin read requests only');
-  assert.equal(a.downloads.length, 1, 'the download is created in the page with no extra request');
+  const orders = [
+    mkOrder(0), mkOrder(1, {orderType: 'REFUND', promotions: []}),
+    mkOrder(2, {total: {amount: 500}, promotions: []}),
+    mkOrder(3, {total: {amount: 500}, promotions: [], items: [itemOf(3), itemOf(30, {description: 'Fixture 500 Gems', offerId: 'offer30'})]}),
+    mkOrder(4, {orderType: 'PENDING'}),
+    mkOrder(5, {total: {amount: 1999}, promotions: [], items: [itemOf(5, {giftRecipient: 'recipient-secret-value'})]}),
+  ];
+  const a = epicCtx(twoPages(orders)); const out = await a.run("({alias: 'fixture-epic', deliver: 'download'})");
+  assert.equal(out.done, true); assert.equal(out.ordersObserved, 6); assert.equal(out.records, 7); assert.equal(out.coverage, 'partial');
+  assert.ok(a.requests.every(u => u.startsWith('/account/v2/payment/ajaxGetOrderHistory?')), 'only the page\'s own same-origin request');
+  assert.equal(a.downloads.length, 1, 'one in-page download, no extra request');
   const env = JSON.parse(await a.downloads[0].text());
-  assert.equal(new Set(env.records.map(r => r.orderId + r.productId)).size, 5, 'one record per item, with order ids');
-  assert.deepEqual(env.records.filter(r => r.status === 'refunded').map(r => r.acquisition), ['unknown']);
-  assert.equal(env.records.find(r => r.title === 'Fixture Pack Bundle').kind, 'unknown');
-  assert.equal(env.diagnostics.listExhausted, true);
-  const v = validateStoreEnvelope(env); assert.deepEqual(v.errors, [], 'the script output is accepted as complete by the saver');
-  const home = mkHome(all); const r = save(home, env, {expectCount: 5}); assert.equal(r.applied, true);
-  const p = await runEpicPage(epicPages(), "({alias: 'fixture-epic'})"); assert.equal(p.out.coverage, 'partial'); assert.equal(p.downloads.length, 0, 'no download unless asked');
-  const mid = await runEpicPage(epicPages(), "({alias: 'fixture-epic', callBudgetMs: 0})"); assert.equal(mid.out.inProgress, true);
-  assert.equal((await runEpicPage(epicPages(), "({alias: 'x'})", {failAt: 1})).out.reason, 'http 500');
-  assert.match((await runEpicPage([{nope: 1}], "({alias: 'x'})")).out.reason, /unexpected response shape/);
-  assert.match((await runEpicPage([{orders: [mkOrder(1)], nextPageToken: 'tok-0'}], "({alias: 'x'})")).out.reason, /repeated page token/);
-  assert.match((await runEpicPage([{orders: [mkOrder(1), mkOrder(1)], nextPageToken: null}], "({alias: 'x'})")).out.reason, /duplicate order ids/);
-  assert.match((await runEpicPage(epicPages(), "({})")).out.reason, /alias option is required/);
+  const by = n => env.records.filter(r => r.title.endsWith(` ${n}`) || r.title === n);
+  assert.ok(env.records.every(r => r.kind === 'unknown'), 'kind is never judged from titles ("Gems", games and bundles all stay unknown)');
+  assert.deepEqual(by('1').map(r => [r.status, r.acquisition]), [['refunded', 'unknown']]);
+  assert.equal(by('0')[0].acquisition, 'free-claim');
+  assert.equal(by('2')[0].acquisition, 'purchase', 'single-item positive total');
+  assert.deepEqual(env.records.filter(r => r.orderId === orders[3].orderId).map(r => r.acquisition), ['unknown', 'unknown'], 'order-level price is not allocated to items');
+  assert.deepEqual(by('4').map(r => [r.status, r.acquisition]), [['unknown', 'unknown']], 'an invented order type is never completed or purchased');
+  assert.deepEqual(by('5').map(r => r.acquisition), ['gift-unknown'], 'a paid item with a recipient is not the user\'s own purchase');
+  assert.ok(!JSON.stringify(env).includes('recipient-secret-value'), 'the recipient never reaches the envelope');
+  assert.equal(env.coverage, 'partial'); assert.equal(env.diagnostics.listExhausted, true);
+  assert.deepEqual(Object.keys(a.ctx.__gcEpicState).sort(), ['alias', 'autoRelease', 'done', 'failed', 'from', 'gifts', 'ids', 'orders', 'pages', 'records', 'skipped', 'to', 'token', 'tokens', 'url'].sort(), 'only minimized state is held');
+  assert.ok(!JSON.stringify([...a.ctx.__gcEpicState.records]).includes('recipient-secret-value') && !JSON.stringify(a.ctx.__gcEpicState.records).includes('"amount"'), 'no raw order data is retained');
+  assert.deepEqual(validateStoreEnvelope(env).errors, [], 'the saver accepts the output');
+  const home = mkHome(all); assert.equal(save(home, env, {expectCount: 7}).applied, true);
+  const ev = summarizeStoreEvidence({home, now: NOW}); const games = ev.acquisition.epic.games;
+  assert.ok(games.every(g => g.state !== 'acquired'), 'title-only history never reaches the owned-game set');
+  assert.deepEqual(ev.wishlistOwnedElsewhere ?? [], [], 'no false wishlist-owned-elsewhere candidates');
+  assert.equal((await a.run("({release: true})")).released, true); assert.equal(a.revoked.length, 1, 'release revokes the object URL'); assert.equal(a.ctx.__gcEpicState, undefined);
+  // a partial Purchases-only capture does not displace stronger evidence
+  const h2 = mkHome(all); save(h2, epicTransactions({coverage: 'complete', capturedAt: '2026-03-01T00:00:00Z'}));
+  save(h2, {...env, capturedAt: '2026-04-01T00:00:00Z'});
+  const canon = JSON.parse(fs.readFileSync(path.join(storeCacheDir(h2, 'epic'), 'transactions.json'), 'utf8'));
+  assert.equal(canon.coverage, 'complete', 'the complete incumbent stays canonical');
+
+  // The end marker must be an explicit null; missing, empty and wrong-typed values are failures; failures are terminal until fresh
+  for (const [label, last] of [['missing', {orders: [mkOrder(0)]}], ['empty string', {orders: [mkOrder(0)], nextPageToken: ''}], ['number', {orders: [mkOrder(0)], nextPageToken: 5}], ['undefined', {orders: [mkOrder(0)], nextPageToken: undefined}]]) {
+    const c = epicCtx([last]); const r = await c.run(A);
+    assert.equal(r.reason, 'unexpected response shape', label); assert.equal(r.terminal, true);
+    const before = c.requests.length; const again = await c.run(A);
+    assert.equal(again.terminal, true, `${label}: a failed run is not resumed into a result`); assert.equal(c.requests.length, before, `${label}: no request after a terminal failure`);
+  }
+  let broken = true;
+  const rs = epicCtx(i => (i === 1 && broken ? {nope: 1} : i === 0 ? {orders: [mkOrder(0)], nextPageToken: 'tok-1'} : {orders: [mkOrder(1)], nextPageToken: null}));
+  assert.equal((await rs.run(A)).terminal, true); broken = false;
+  assert.equal((await rs.run(A)).terminal, true, 'even once the source recovers, a failed run needs a deliberate restart');
+  assert.equal((await rs.run("({alias: 'fixture-epic', fresh: true})")).done, true, 'fresh restarts deliberately');
+  // missing or empty items are not evidence of zero items: the order is skipped, counted, warned about, and never complete
+  const ms = epicCtx([{orders: [mkOrder(0), {...mkOrder(1), items: undefined}, {...mkOrder(2), items: []}, mkOrder(3)], nextPageToken: null}]);
+  const mo = await ms.run("({alias: 'fixture-epic', deliver: 'download'})");
+  assert.equal(mo.ordersObserved, 4); assert.equal(mo.ordersRecorded, 2); assert.equal(mo.ordersSkipped, 2); assert.equal(mo.records, 2);
+  const menv = JSON.parse(await ms.downloads[0].text()); assert.ok(menv.warnings.some(w => /2 order\(s\) were skipped/.test(w))); assert.equal(menv.coverage, 'partial');
+  assert.match((await epicCtx([{orders: [], nextPageToken: null}]).run(A)).reason, /no usable orders/);
+  assert.match((await epicCtx([{orders: [{...mkOrder(0), items: []}], nextPageToken: null}]).run(A)).reason, /no usable orders/);
+  assert.match((await epicCtx([{orders: [], nextPageToken: 'tok-1'}, {orders: [], nextPageToken: null}]).run(A)).reason, /empty page before the end marker/);
+  assert.equal((await epicCtx(twoPages([mkOrder(0), mkOrder(0), mkOrder(1)])).run(A)).reason, 'duplicate order ids');
+  let calls = 0; assert.equal((await epicCtx(() => ({orders: [mkOrder(100 + calls++)], nextPageToken: 'tok-7'})).run(A)).reason, 'repeated page token');
+  assert.equal((await epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)]), {failAt: 1}).run(A)).reason, 'http 500');
+  assert.match((await epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)]), {redirectAt: 1}).run(A)).reason, /redirected/);
+  // a long history is bounded, and the cap is terminal rather than an endless "in progress"
+  const cap = epicCtx(i => ({orders: [mkOrder(i)], nextPageToken: `tok-${i + 1}`})); const capped = await cap.run("({alias: 'fixture-epic', callBudgetMs: 60000})");
+  assert.equal(capped.reason, 'page cap reached'); assert.equal(capped.terminal, true);
+  // a time budget is the one resumable yield
+  const bud = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)])); assert.equal((await bud.run("({alias: 'fixture-epic', callBudgetMs: 0})")).inProgress, true);
+  assert.equal((await bud.run(A)).done, true);
+
+  // alias and origin are checked before any request, pinned for the run, and a retained run is never relabeled
+  const bad = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)]), {origin: 'https://example.com', pathname: '/account/transactions/purchases'});
+  assert.match((await bad.run(A)).reason, /Transaction History page/); assert.equal(bad.requests.length, 0);
+  const badPath = epicCtx(twoPages([mkOrder(0)]), {pathname: '/somewhere/else'}); assert.match((await badPath.run(A)).reason, /Transaction History page/); assert.equal(badPath.requests.length, 0);
+  for (const lit of ['({})', "({alias: ''})", "({alias: '   '})", "({alias: 5})", "({alias: 'x/../y'})"]) {
+    const c = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)])); assert.match((await c.run(lit)).reason, /alias option is required/, lit); assert.equal(c.requests.length, 0, `${lit}: no request`);
+  }
+  const pin = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)])); assert.equal((await pin.run("({alias: 'account-a', callBudgetMs: 0})")).inProgress, true);
+  const n1 = pin.requests.length; assert.match((await pin.run("({alias: 'account-b'})")).reason, /alias differs/); assert.equal(pin.requests.length, n1, 'a changed alias makes no request on resume');
+  assert.equal((await pin.run("({alias: 'account-a'})")).done, true); const n2 = pin.requests.length;
+  const redeliver = await pin.run("({alias: 'account-b', deliver: 'download'})"); assert.match(redeliver.reason, /alias differs/); assert.equal(pin.downloads.length, 0, 'collected data is not downloaded under another alias'); assert.equal(pin.requests.length, n2);
+  assert.equal((await pin.run("({alias: 'account-a', deliver: 'download'})")).downloadInitiated, true);
+  assert.equal((await pin.run("({alias: 'account-a', deliver: 'download'})")).downloadInitiated, true); assert.equal(pin.revoked.length, 1, 'a re-delivery revokes the previous object URL');
   passed++;
 })();
-t('[endpoint] listExhausted is limited to epic/transactions, must be true, and never replaces a count for other sources', () => {
-  const ok = epicTransactions({coverage: 'complete'}); delete ok.diagnostics.expectedCount; ok.diagnostics.listExhausted = true;
+t('[endpoint] listExhausted is a Purchases-list diagnostic only: epic/transactions, true, and it never grants or overrides complete', () => {
+  const ok = epicTransactions({coverage: 'partial'}); delete ok.diagnostics.expectedCount; ok.diagnostics.listExhausted = true;
   assert.deepEqual(validateStoreEnvelope(ok).errors, []);
-  const noMarker = clone(ok); delete noMarker.diagnostics.listExhausted;
-  assert.ok(validateStoreEnvelope(noMarker).errors.some(e => /expectedCount/.test(e)), 'without the marker a count is still required');
+  const claim = clone(ok); claim.coverage = 'complete';
+  assert.ok(validateStoreEnvelope(claim).errors.some(e => /expectedCount/.test(e)), 'listExhausted does not replace the page-stated count');
+  const conflict = clone(claim); conflict.diagnostics.expectedCount = 999;
+  assert.ok(validateStoreEnvelope(conflict).errors.some(e => /differs from/.test(e)), 'a conflicting count is a contradiction');
   const falsy = clone(ok); falsy.diagnostics.listExhausted = false;
   assert.ok(validateStoreEnvelope(falsy).errors.some(e => /must be true/.test(e)));
-  const gog = gogLibrary(); delete gog.diagnostics.expectedCount; gog.diagnostics.listExhausted = true;
+  const gog = gogLibrary({coverage: 'partial'}); gog.diagnostics.listExhausted = true;
   assert.ok(validateStoreEnvelope(gog).errors.some(e => /only for epic\/transactions/.test(e)));
-  const wish = epicWishlist({coverage: 'complete'}); wish.diagnostics.listExhausted = true;
+  const wish = epicWishlist({coverage: 'partial'}); wish.diagnostics.listExhausted = true;
   assert.ok(validateStoreEnvelope(wish).errors.some(e => /only for epic\/transactions/.test(e)));
-  const open = clone(ok); open.diagnostics.pagesPending = 1;
-  assert.ok(validateStoreEnvelope(open).errors.some(e => /pagesPending/.test(e)), 'other completeness conditions still apply');
 });
 
 fs.rmSync(root, {recursive: true, force: true});
