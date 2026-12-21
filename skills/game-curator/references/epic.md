@@ -2,6 +2,8 @@
 
 **Status: experimental, agent-driven, unverified against a live account.** The fixtures and validators are tested with synthetic data; the page layout, pagination and fields below come from Epic's public help pages and must be confirmed on the user's own signed-in session. Report each as verified, untested, needs permission, unavailable or failed. Follow the general procedure in [stores](stores.md).
 
+Shared rules (read-only collection, capability probes, the recovery procedure) are in [acquisition](acquisition.md); ownership and evidence semantics in [stores](stores.md). Steam material does not apply here.
+
 ## Sources
 
 | Source | Page | What it is |

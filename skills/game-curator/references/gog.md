@@ -2,6 +2,8 @@
 
 **Status: experimental, agent-driven, unverified against a live account.** The validators and the cache are tested with synthetic data. Page layout, pagination, hidden-item handling and field availability must be confirmed on the user's own signed-in session; report each as verified, untested, needs permission, unavailable or failed. Follow the general procedure in [stores](stores.md). GOG GALAXY is not required, and unofficial endpoints are not a baseline.
 
+Shared rules (read-only collection, capability probes, the recovery procedure) are in [acquisition](acquisition.md); ownership and evidence semantics in [stores](stores.md). Steam material does not apply here.
+
 ## Sources
 
 | Source | Page | What it is |

@@ -1,6 +1,6 @@
 # Multiple stores: Epic Games Store and GOG alongside Steam
 
-This is the shared model for Epic and GOG. Steam keeps its own collectors, identity binding and cache ([acquisition](acquisition.md)); nothing here changes it. Store-specific steps are in [epic](epic.md) and [gog](gog.md). There is no universal schema: each store keeps its own source semantics, and cross-store relationships are derived, revisable and never written into a capture.
+This is the shared model for Epic and GOG. Steam keeps its own collectors, identity binding and cache ([steam](steam.md)); nothing here changes it. Store-specific steps are in [epic](epic.md) and [gog](gog.md). There is no universal schema: each store keeps its own source semantics, and cross-store relationships are derived, revisable and never written into a capture.
 
 ## Keep these separate
 
