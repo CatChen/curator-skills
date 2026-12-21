@@ -561,11 +561,12 @@ t('[round 3] account-change archiving is per file: a same-alias stronger incumbe
 
 // ---- [endpoint] the Epic order-history page script (run in a vm with stubbed fetch; synthetic responses, never the live site) ----------------------
 const epicScript = fs.readFileSync(path.join(scripts, 'claude-code/epic-orders-page.js'), 'utf8');
-function epicCtx(pages, {origin = 'https://accounts.epicgames.com', pathname = '/account/transactions/purchases', failAt, redirectAt, rejectAt} = {}) {
+function epicCtx(pages, {origin = 'https://accounts.epicgames.com', pathname = '/account/transactions/purchases', failAt, redirectAt, rejectAt, gate} = {}) {
   const requests = [], downloads = [], revoked = [], timers = [];
   let rejected = false;
   const fetchStub = async url => {
     requests.push(url);
+    if (gate) await gate(requests.length);
     const tok = new URL(url, 'https://accounts.example').searchParams.get('nextPageToken');
     const i = tok ? Number(tok.split('-')[1]) : 0;
     if (rejectAt === i && !rejected) { rejected = true; throw new TypeError('network down'); }
@@ -713,6 +714,39 @@ await (async () => {
   const reqs = again.requests.length; again.timers[0].f();
   assert.equal(again.revoked.length, 2, 'expiry revokes the current object URL (the first was revoked on re-delivery)');
   assert.equal((await again.run("({alias: 'fixture-epic', deliver: 'download'})")).terminal, true); assert.equal(again.requests.length, reqs); assert.equal(again.downloads.length, 2);
+  passed++;
+})();
+await (async () => {
+  // A call still waiting on the network must not act once its run is gone. The gate holds the chosen request until the test lets it go.
+  const hold = (n = 1) => { let open, reached; const waiting = new Promise(r => { reached = r; }), released = new Promise(r => { open = r; });
+    return {gate: async i => { if (i === n) { reached(); await released; } }, waiting, open: () => open()}; };
+  const onePage = [{orders: [mkOrder(0)], nextPageToken: null}];
+  const two = [{orders: [mkOrder(0)], nextPageToken: 'tok-1'}, {orders: [mkOrder(1)], nextPageToken: null}];
+  const dl = "({alias: 'fixture-epic', deliver: 'download'})";
+  const check = (c, out, label) => { assert.equal(out.cancelled, true, label); assert.equal(c.downloads.length, 0, `${label}: no download or orphan URL`); };
+
+  for (const pages of [onePage, two]) {
+    const h = hold(); const c = epicCtx(pages, {gate: h.gate}); const old = c.run(dl); await h.waiting;
+    await c.run('({release: true})'); h.open(); check(c, await old, 'release');
+    assert.equal(c.ctx.__gcEpicState, undefined); assert.equal(c.requests.length, 1, 'the old call makes no further request'); assert.equal(c.live().length, 0);
+  }
+  // released between pages, during the pacing delay or the next request
+  const h2 = hold(2); const mid = epicCtx(two, {gate: h2.gate}); const oldMid = mid.run(dl); await h2.waiting;
+  await mid.run('({release: true})'); h2.open(); check(mid, await oldMid, 'release on page 2'); assert.equal(mid.requests.length, 2);
+  // fresh replaces the run: the old call leaves the new one untouched
+  const hf = hold(); const f = epicCtx(two, {gate: hf.gate}); const oldF = f.run(dl); await hf.waiting;
+  const next = await f.run("({alias: 'fixture-epic', fresh: true})"); assert.equal(next.done, true); const kept = f.ctx.__gcEpicState, n = f.requests.length, timers = f.live().length;
+  hf.open(); check(f, await oldF, 'fresh'); assert.equal(f.ctx.__gcEpicState, kept); assert.ok(kept.text, 'the new run keeps its data'); assert.equal(f.requests.length, n); assert.equal(f.live().length, timers);
+  // a rejected request on a released run is cancelled, not a new failure marker
+  let fire; const rejecting = epicCtx(onePage, {gate: () => new Promise((_, rej) => { fire = rej; })}); const oldR = rejecting.run(dl);
+  await rejecting.run('({release: true})'); fire(new TypeError('aborted')); check(rejecting, await oldR, 'rejected after release'); assert.equal(rejecting.ctx.__gcEpicState, undefined);
+  // one collection per run: a concurrent resume neither fetches nor delivers
+  const hc = hold(); const c = epicCtx(two, {gate: hc.gate}); const running = c.run(A); await hc.waiting;
+  const second = await c.run(dl); assert.equal(second.busy, true); assert.equal(second.inProgress, true); assert.equal(c.requests.length, 1); assert.equal(c.downloads.length, 0);
+  hc.open(); assert.equal((await running).done, true);
+  assert.equal(c.ctx.__gcEpicState.token, null, 'the last continuation token is cleared'); assert.equal((await c.run(dl)).downloadInitiated, true);
+  // an unfinished run can still be resumed after its budget yield
+  const y = epicCtx(two); await y.run("({alias: 'fixture-epic', callBudgetMs: 0})"); assert.equal((await y.run(A)).done, true);
   passed++;
 })();
 t('[endpoint] listExhausted is a Purchases-list diagnostic only: epic/transactions, true, and it never grants or overrides complete', () => {
