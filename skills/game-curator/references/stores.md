@@ -1,6 +1,6 @@
-# Multiple stores: Epic Games Store and GOG alongside Steam
+# Multiple stores: shared rules for Steam, Epic Games Store and GOG
 
-This is the shared model for Epic and GOG. Steam keeps its own collectors, identity binding and cache ([steam](steam.md)); nothing here changes it. Store-specific steps are in [epic](epic.md) and [gog](gog.md). There is no universal schema: each store keeps its own source semantics, and cross-store relationships are derived, revisable and never written into a capture.
+The ownership, evidence and recommendation rules here apply to every store. The agent-built envelope, saver and consent-scope sections are specific to Epic and GOG: Steam keeps its own collectors, identity binding, saver and cache ([steam](steam.md)); nothing here changes it. Store-specific steps are in [epic](epic.md) and [gog](gog.md). There is no universal schema: each store keeps its own source semantics, and cross-store relationships are derived, revisable and never written into a capture.
 
 ## Keep these separate
 
@@ -9,11 +9,11 @@ This is the shared model for Epic and GOG. Steam keeps its own collectors, ident
 - **Missing is unknown.** An absent transaction, library row or wishlist row is not proof of non-ownership, and a partial or old list is not current membership. A free claim is ownership evidence, not enjoyment.
 - **Duplicates are one game.** The same game owned on two stores is one underlying game with two licences, never two games. Do not silently merge ambiguous editions, remasters, bundles or DLC.
 
-## Consent and persistence
+## Consent and persistence (Epic and GOG caches)
 
 Collecting from the user's signed-in account, saving a capture, and reading a saved capture are three decisions. `epicCache` and `gogCache` in `settings.json` are separate from each other and from `steamCache`; a missing key is no consent. Reading or writing a store's cache needs its own `true`, and a current instruction can decline or revoke at any time (revocation deletes nothing). See [SKILL.md](../SKILL.md#persistence).
 
-## Collecting, validating and saving (agent-driven)
+## Collecting, validating and saving (Epic and GOG, agent-driven)
 
 1. Inspect the session's real capabilities; do not assume a browser, authentication or JavaScript from the client's name. Ask permission before opening the account page. The user signs in and completes any MFA themselves, in the same browser session you will read.
 2. Read the page through supported, read-only means (navigation, DOM text, visible rows). Do not infer permission for cookies, tokens, internal page state or page-side requests from DOM access, and do not call undocumented endpoints unless the user has authorized it and the runtime supports it. Stop at a sign-in wall, a refusal or a rate limit; do not bypass them.
