@@ -271,13 +271,18 @@ export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = fa
       archive.push([file(x.n), file(name), x.bytes]);
     }
   }
-  if (old.some(x => x.src === env.source)) action = 'replace'; // the older account's file of THIS source was queued above; the new capture takes its slot
-  else if (C) {
-    if (atLeast(env, C.env)) { action = 'replace'; removeSibling = !!S && atLeast(env, S.env); }
-    else if (COVERAGE_RANK[env.coverage] >= COVERAGE_RANK[C.env.coverage]) return refuse('the capture is older than the cached one');
-    else if (!S || atLeast(env, S.env)) { action = 'partial-sibling'; target = sibling; }
+  // The normal strength/freshness policy applies per FILE against the incumbents that remain after the older account's files are set aside:
+  // a same-alias canonical or sibling is never replaced by a weaker or older capture just because the OTHER file belonged to another account.
+  const Cr = C && C.env.account.alias === env.account.alias ? C : null, Sr = S && S.env.account.alias === env.account.alias ? S : null;
+  if (Cr) {
+    if (atLeast(env, Cr.env)) { action = 'replace'; removeSibling = !!Sr && atLeast(env, Sr.env); }
+    else if (COVERAGE_RANK[env.coverage] >= COVERAGE_RANK[Cr.env.coverage]) return refuse('the capture is older than the cached one');
+    else if (!Sr || atLeast(env, Sr.env)) { action = 'partial-sibling'; target = sibling; }
     else return refuse('the capture is weaker and older than the cached evidence (canonical and partial), so nothing was changed');
-  } else if (S) removeSibling = atLeast(env, S.env);
+  } else {
+    if (C) action = 'replace'; // the foreign canonical was queued for archiving above; the new capture takes its slot
+    if (Sr) removeSibling = atLeast(env, Sr.env);
+  }
   const saved = {...env, evidence: out.evidence, savedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), recordCount: env.records.length, recordsSha256: sha256(JSON.stringify(env.records))};
   const body = JSON.stringify(saved, null, 1) + '\n';
   const plan = {...out, action, target, replacesCapturedAt: C?.env.capturedAt ?? null, replacesCoverage: C?.env.coverage ?? null, accountChanged: changed,

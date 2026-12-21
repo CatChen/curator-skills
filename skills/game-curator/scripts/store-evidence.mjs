@@ -12,8 +12,8 @@
 //  * The cache directory is validated (no symbolic link at cache or cache/<store>, resolves inside the Curator Home) before anything is read.
 //  * Every file is re-validated with the saver's own contract; a malformed, foreign, source-mismatched or edited file is reported invalid and
 //    contributes nothing. One bad file never breaks the summary.
-//  * Within a store only ONE account alias is used (the alias of the newest canonical snapshot); data under any other alias is listed as excluded
-//    and a question for the user, never combined.
+//  * Within a store only ONE account alias is read. Capture freshness never chooses it: a store whose active files carry different aliases is
+//    WITHHELD from every derivation until the user names the active alias (`accounts` / --account <store>=<alias>); nothing is combined or deleted.
 //  * Steam snapshots feed ownership derivation only when they verifiably belong to the CURRENT binding generation; otherwise they are listed as
 //    excluded with the reason (the existing Steam identity policy is not weakened).
 import fs from 'node:fs';

@@ -529,5 +529,33 @@ t('[C round 2] prototype keys and coerced values are refused; a bad file never f
   assert.match(validateStoreEnvelope({...rt, warnings: new Array(20).fill('x')}).errors.join(';'), /at most 19/);
 });
 
+t('[round 3] account-change archiving is per file: a same-alias stronger incumbent is preserved next to a foreign sibling or canonical', () => {
+  const read = (home, n) => fs.readFileSync(path.join(storeCacheDir(home, 'gog'), n), 'utf8');
+  const exists = (home, n) => fs.existsSync(path.join(storeCacheDir(home, 'gog'), n));
+  // foreign partial sibling, same-alias complete canonical
+  const home = mkHome(all); save(home, gogLibrary({capturedAt: '2026-03-20T12:00:00Z'}));
+  const other = mkHome(all); const b = gogLibrary({account: {alias: 'fixture-b'}, coverage: 'partial', capturedAt: '2026-03-15T12:00:00Z'}); b.diagnostics = {...b.diagnostics, expectedCount: undefined}; delete b.diagnostics.expectedCount; save(other, b);
+  fs.copyFileSync(path.join(storeCacheDir(other, 'gog'), 'library.json'), path.join(storeCacheDir(home, 'gog'), 'library.partial.json'));
+  const canon = read(home, 'library.json');
+  const weak = gogLibrary({coverage: 'partial', capturedAt: '2026-03-10T12:00:00Z'}); delete weak.diagnostics.expectedCount; weak.records = weak.records.slice(0, 1);
+  const r = save(home, weak, {allowAccountChange: true});
+  assert.equal(read(home, 'library.json'), canon, 'the complete same-alias canonical stays byte-identical');
+  assert.ok(r.action === 'refused' || r.action === 'partial-sibling', r.action);
+  if (r.action !== 'refused') { assert.ok(exists(home, 'library.partial.json')); assert.deepEqual(r.keepsApart, ['library.account-fixture-b.partial.json']); assert.ok(exists(home, 'library.account-fixture-b.partial.json')); }
+  assert.equal(summarizeStoreEvidence({home, now: NOW}).stores.gog.accountConflict, undefined, 'no conflict remains active after a successful change');
+  // inverse: foreign canonical, same-alias partial sibling that the new capture does not supersede
+  const home2 = mkHome(all);
+  const pa = gogLibrary({coverage: 'partial', capturedAt: '2026-03-25T12:00:00Z'}); delete pa.diagnostics.expectedCount; save(home2, pa);
+  fs.renameSync(path.join(storeCacheDir(home2, 'gog'), 'library.json'), path.join(storeCacheDir(home2, 'gog'), 'library.partial.json'));
+  const fb = mkHome(all); save(fb, gogLibrary({account: {alias: 'fixture-b'}, capturedAt: '2026-03-20T12:00:00Z'}));
+  fs.copyFileSync(path.join(storeCacheDir(fb, 'gog'), 'library.json'), path.join(storeCacheDir(home2, 'gog'), 'library.json'));
+  const sib = read(home2, 'library.partial.json');
+  const weak2 = gogLibrary({coverage: 'partial', capturedAt: '2026-03-10T12:00:00Z'}); delete weak2.diagnostics.expectedCount;
+  const r2 = save(home2, weak2, {allowAccountChange: true});
+  assert.equal(r2.applied, true, JSON.stringify(r2).slice(0, 500));
+  if (r2.applied) assert.equal(read(home2, 'library.partial.json'), sib, 'the newer same-alias partial is kept, not deleted');
+  assert.ok(exists(home2, 'library.account-fixture-b.json'), 'the foreign canonical was archived, not deleted');
+});
+
 fs.rmSync(root, {recursive: true, force: true});
 console.log(`Epic and GOG store capture checks passed (${passed} groups, synthetic fixtures)`);
