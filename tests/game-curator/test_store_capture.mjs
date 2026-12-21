@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import {parseSettings} from '../../skills/game-curator/scripts/settings.mjs';
 import {planPersistence, planBinding, settingsDocument} from '../../skills/game-curator/scripts/bind-account.mjs';
@@ -555,6 +556,69 @@ t('[round 3] account-change archiving is per file: a same-alias stronger incumbe
   assert.equal(r2.applied, true, JSON.stringify(r2).slice(0, 500));
   if (r2.applied) assert.equal(read(home2, 'library.partial.json'), sib, 'the newer same-alias partial is kept, not deleted');
   assert.ok(exists(home2, 'library.account-fixture-b.json'), 'the foreign canonical was archived, not deleted');
+});
+
+
+// ---- [endpoint] the Epic order-history page script and the end-marker completeness rule (synthetic responses; not the live site) ------------------
+const epicScript = fs.readFileSync(path.join(scripts, 'claude-code/epic-orders-page.js'), 'utf8');
+async function runEpicPage(pages, optionsLiteral, {failAt} = {}) {
+  const requests = [];
+  const fetchStub = async url => {
+    requests.push(url);
+    const tok = new URL(url, 'https://accounts.example').searchParams.get('nextPageToken');
+    const i = tok ? Number(tok.split('-')[1]) : 0;
+    if (failAt === i) return {ok: false, status: 500, json: async () => ({})};
+    return {ok: true, status: 200, json: async () => pages[i]};
+  };
+  const downloads = [];
+  const ctx = vm.createContext({fetch: fetchStub, setTimeout, Date, Blob, URL: {createObjectURL: b => (downloads.push(b), 'blob:x')}, JSON, Promise, encodeURIComponent, Number, Set,
+    document: {createElement: () => ({click() {}, remove() {}}), body: {appendChild() {}}}});
+  ctx.window = ctx;
+  const src = epicScript.replace(/await window\.__gcEpicRun\(\{alias: ''\}\);\s*$/, `return await window.__gcEpicRun(${optionsLiteral});`);
+  const out = await vm.runInContext(`(async () => { ${src} })()`, ctx);
+  return {out, requests, downloads, ctx};
+}
+const mkOrder = (n, o = {}) => ({orderType: 'PURCHASE', orderId: `F${String(n).padStart(17, '0')}`, createdAtMillis: Date.UTC(2026, 0, 1) + n * 86400000,
+  items: [{description: `Fixture Game ${n}`, quantity: 1, amount: 1999, currency: 'USD', offerId: `offer${n}`, namespace: 'ns', giftRecipient: ''}],
+  promotions: [{type: 'PROMOTION_RULE', amount: 1999}], transactions: [], total: {amount: 0}, ...o});
+const epicPages = () => [
+  {orders: [mkOrder(3), {...mkOrder(2), items: [mkOrder(2).items[0], {...mkOrder(2).items[0], description: 'Fixture Pack Bundle', offerId: 'offerB'}]}], nextPageToken: 'tok-1'},
+  {orders: [mkOrder(1, {orderType: 'REFUND', promotions: []}), mkOrder(0, {total: {amount: 500}, promotions: []})], nextPageToken: null},
+];
+await (async () => {
+  const a = await runEpicPage(epicPages(), "({alias: 'fixture-epic', tabsChecked: true, deliver: 'download'})");
+  assert.equal(a.out.done, true); assert.equal(a.out.orders, 4); assert.equal(a.out.records, 5); assert.equal(a.out.pages, 2); assert.equal(a.out.coverage, 'complete');
+  assert.ok(a.requests.every(u => u.startsWith('/account/v2/payment/ajaxGetOrderHistory?') && !/method|POST/.test(u)), 'same-origin read requests only');
+  assert.equal(a.downloads.length, 1, 'the download is created in the page with no extra request');
+  const env = JSON.parse(await a.downloads[0].text());
+  assert.equal(new Set(env.records.map(r => r.orderId + r.productId)).size, 5, 'one record per item, with order ids');
+  assert.deepEqual(env.records.filter(r => r.status === 'refunded').map(r => r.acquisition), ['unknown']);
+  assert.equal(env.records.find(r => r.title === 'Fixture Pack Bundle').kind, 'unknown');
+  assert.equal(env.diagnostics.listExhausted, true);
+  const v = validateStoreEnvelope(env); assert.deepEqual(v.errors, [], 'the script output is accepted as complete by the saver');
+  const home = mkHome(all); const r = save(home, env, {expectCount: 5}); assert.equal(r.applied, true);
+  const p = await runEpicPage(epicPages(), "({alias: 'fixture-epic'})"); assert.equal(p.out.coverage, 'partial'); assert.equal(p.downloads.length, 0, 'no download unless asked');
+  const mid = await runEpicPage(epicPages(), "({alias: 'fixture-epic', callBudgetMs: 0})"); assert.equal(mid.out.inProgress, true);
+  assert.equal((await runEpicPage(epicPages(), "({alias: 'x'})", {failAt: 1})).out.reason, 'http 500');
+  assert.match((await runEpicPage([{nope: 1}], "({alias: 'x'})")).out.reason, /unexpected response shape/);
+  assert.match((await runEpicPage([{orders: [mkOrder(1)], nextPageToken: 'tok-0'}], "({alias: 'x'})")).out.reason, /repeated page token/);
+  assert.match((await runEpicPage([{orders: [mkOrder(1), mkOrder(1)], nextPageToken: null}], "({alias: 'x'})")).out.reason, /duplicate order ids/);
+  assert.match((await runEpicPage(epicPages(), "({})")).out.reason, /alias option is required/);
+  passed++;
+})();
+t('[endpoint] listExhausted is limited to epic/transactions, must be true, and never replaces a count for other sources', () => {
+  const ok = epicTransactions({coverage: 'complete'}); delete ok.diagnostics.expectedCount; ok.diagnostics.listExhausted = true;
+  assert.deepEqual(validateStoreEnvelope(ok).errors, []);
+  const noMarker = clone(ok); delete noMarker.diagnostics.listExhausted;
+  assert.ok(validateStoreEnvelope(noMarker).errors.some(e => /expectedCount/.test(e)), 'without the marker a count is still required');
+  const falsy = clone(ok); falsy.diagnostics.listExhausted = false;
+  assert.ok(validateStoreEnvelope(falsy).errors.some(e => /must be true/.test(e)));
+  const gog = gogLibrary(); delete gog.diagnostics.expectedCount; gog.diagnostics.listExhausted = true;
+  assert.ok(validateStoreEnvelope(gog).errors.some(e => /only for epic\/transactions/.test(e)));
+  const wish = epicWishlist({coverage: 'complete'}); wish.diagnostics.listExhausted = true;
+  assert.ok(validateStoreEnvelope(wish).errors.some(e => /only for epic\/transactions/.test(e)));
+  const open = clone(ok); open.diagnostics.pagesPending = 1;
+  assert.ok(validateStoreEnvelope(open).errors.some(e => /pagesPending/.test(e)), 'other completeness conditions still apply');
 });
 
 fs.rmSync(root, {recursive: true, force: true});

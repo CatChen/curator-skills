@@ -6,6 +6,7 @@ For Steam wishlist, library, reviews and Replay. The page scripts are generated;
 | --- | --- | --- | --- |
 | Wishlist | `https://store.steampowered.com/wishlist/` | `steam-wishlist-page.js` | needs a window at least 1000 px wide; `resize_window` 1280x900, reload, reset with `preset: "desktop"` after |
 | Library | `https://steamcommunity.com/my/games/?tab=all` | `steam-library-page.js` | no `--view` flag; view is observed |
+| Epic orders | `https://accounts.epicgames.com/account/transactions/purchases` | `epic-orders-page.js` | not Steam; see [Epic](epic.md#transactions-reading-the-history); needs the user's agreement; `deliver: 'download'` in Chrome |
 | Reviews | `https://steamcommunity.com/my/recommended/` | `steam-reviews-page.js` | one real navigation per page |
 | Replay | `https://store.steampowered.com/replay/` | `steam-replay-page.js` | one navigation per year; the account path in the URL is the Steam ID: never log or commit it |
 

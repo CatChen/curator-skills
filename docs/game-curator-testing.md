@@ -80,6 +80,8 @@ for t in tests/game-curator/test_*.mjs; do node "$t" || break; done
 python3 -m unittest discover -s tests/book-curator
 ```
 
+**Dogfooded once (read-only, one account, a scratch Curator Home):** the Epic Purchases history and wishlist, the GOG library (stated count equal to the unique records, no hidden entries), GOG orders and an empty GOG wishlist were read and saved in Claude in Chrome, and the saver and reader handled them. Findings drove the Epic page-request path above. Windows/WSL is deferred.
+
 **Not covered by those tests, and so unverified until dogfooded:** that a signed-in browser session can read the Epic Transaction History, Epic wishlist, GOG library (including hidden entries), GOG wishlist or order history; real pagination, filters, labels and field availability; whether a runtime lets an agent hand an envelope to the saver without a transcription error; and whether the agent follows the instructions unprompted. Do these in a fresh, activated session with a scratch `CURATOR_HOME` (settings recording only the scopes under test) and your own account; keep real captures out of the repository and out of public reports.
 
 Suggested dogfooding checklist (record runtime, browser, the saver's `--dry-run` output and counts versus what the page shows):

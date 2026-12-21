@@ -119,9 +119,11 @@ export function validateStoreEnvelope(input, {expectCount, maxWarnings = 19} = {
   if (errors.length) return {errors, env: null};
 
   // Diagnostics: a small fixed vocabulary. The collector (the agent) states what it observed; 'complete' must be consistent with it.
-  const dKeys = ['pagesVisited', 'pagesPending', 'expectedCount', 'filters', 'hiddenIncluded', 'dateRangeObserved', 'notes'];
+  const dKeys = ['pagesVisited', 'pagesPending', 'expectedCount', 'listExhausted', 'filters', 'hiddenIncluded', 'dateRangeObserved', 'notes'];
   for (const k of Object.keys(d)) if (!dKeys.includes(k)) errors.push(`unexpected diagnostics field ${k}`);
   for (const k of ['pagesVisited', 'pagesPending', 'expectedCount']) if (k in d && !count(d[k])) errors.push(`diagnostics.${k} must be a non-negative integer`);
+  if ('listExhausted' in d && d.listExhausted !== true) errors.push('diagnostics.listExhausted must be true when present');
+  if (d.listExhausted === true && `${store}/${source}` !== 'epic/transactions') errors.push('diagnostics.listExhausted is accepted only for epic/transactions');
   if ('filters' in d && !['none', 'active', 'unknown'].includes(d.filters)) errors.push('diagnostics.filters must be none, active or unknown');
   if ('hiddenIncluded' in d && ![true, false, 'unknown'].includes(d.hiddenIncluded)) errors.push('diagnostics.hiddenIncluded must be true, false or unknown');
   const dr = d.dateRangeObserved;
@@ -152,7 +154,10 @@ export function validateStoreEnvelope(input, {expectCount, maxWarnings = 19} = {
     if (!(count(d.pagesVisited) && d.pagesVisited >= 1 && d.pagesPending === 0)) errors.push('coverage complete needs diagnostics.pagesVisited >= 1 and pagesPending 0');
     if (d.filters !== 'none') errors.push('coverage complete needs diagnostics.filters "none" (an unfiltered view)');
     // The page's own stated count is the independent criterion. A source that shows no count cannot be proven complete: declare partial instead.
-    if (!count(d.expectedCount)) errors.push('coverage complete needs diagnostics.expectedCount, the count the page itself showed; if the page shows none, declare partial');
+    // One exception: Epic's order history shows no count and one order can hold several items, so its own pagination ending with an explicit
+    // end marker (a null next-page token) is accepted instead, attested as listExhausted. It covers the list that was paged, nothing else.
+    if (d.listExhausted === true) { /* the paged list ended by its own marker */ }
+    else if (!count(d.expectedCount)) errors.push('coverage complete needs diagnostics.expectedCount, the count the page itself showed; if the page shows none, declare partial');
     else if (d.expectedCount !== records.length) errors.push(`coverage complete but expectedCount ${d.expectedCount} differs from ${records.length} unique records`);
     if (`${store}/${source}` === 'gog/library' && d.hiddenIncluded !== true) errors.push('a GOG library is complete only when hidden entries were included (diagnostics.hiddenIncluded true)');
   }
