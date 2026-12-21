@@ -36,5 +36,5 @@ export const gogOrders = (extra = {}) => base('gog', 'orders', [
 ], extra);
 
 // Steam-shaped snapshots as the existing saver writes them (only the fields the reader uses).
-export const steamLibrary = records => ({format: 'game-curator-steam-export', version: 1, source: 'library', capturedAt: T, method: 'browser-dom', coverage: 'complete', warnings: [], diagnostics: {}, account: 'fixture-steam', records});
+export const steamLibrary = records => ({format: 'game-curator-steam-export', version: 1, source: 'library', capturedAt: T, method: 'browser-dom', coverage: 'complete', warnings: [], diagnostics: {}, account: 'fixture-steam', records: records.map(r => ({pageText: r.name ?? 'row', ...r}))});
 export const clone = o => JSON.parse(JSON.stringify(o));

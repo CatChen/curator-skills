@@ -23,6 +23,7 @@ import {parseSettings, storeCacheAllowed} from './settings.mjs';
 import {resolveCuratorHome} from './curator-home.mjs';
 import {knownConflict, generationOf} from './identity.mjs';
 import {STORE_SOURCES, readStoreFile, safeCacheDir, validateSavedStoreFile} from './save-store-capture.mjs';
+import {validExisting} from './claude-code/save-capture.mjs';
 
 const DAY = 86400000;
 const FRESH_DAYS = {wishlist: 1, library: 7, transactions: 7, orders: 7}; // advisory, same defaults as SKILL.md
@@ -43,6 +44,9 @@ function metaOf(env, now) {
 }
 
 function loadStoreSnapshot(dir, store, source, partial) {
+  try { return loadStoreSnapshotUnsafe(dir, store, source, partial); } catch (e) { return {status: 'invalid', reason: 'the file could not be read as a capture'}; } // one bad file never fails the summary
+}
+function loadStoreSnapshotUnsafe(dir, store, source, partial) {
   const file = path.join(dir, `${source}${partial ? '.partial' : ''}.json`);
   let r;
   try { r = readStoreFile(file); } catch (e) { return {status: 'invalid', reason: String(e.message ?? e).split(';')[0]}; }
@@ -58,9 +62,11 @@ function loadSteamSnapshot(dir, source, binding) {
   try { r = readStoreFile(path.join(dir, `${source}.json`)); } catch (e) { return {status: 'invalid', reason: 'malformed or unreadable'}; }
   if (!r) return {status: 'missing'};
   const env = r.value;
-  const okShape = env && typeof env === 'object' && env.format === 'game-curator-steam-export' && env.source === source && Array.isArray(env.records)
-    && env.records.every(x => x && typeof x === 'object') && Number.isFinite(Date.parse(env.capturedAt));
-  if (!okShape) return {status: 'invalid', reason: 'not a recognized Steam capture of this source'};
+  // The existing Steam saver's own stored-snapshot check (supported version, format, source, AppIDs, record shape), legacy-tolerant. A matching
+  // identity is necessary but not sufficient: the snapshot must also be a structurally valid capture.
+  let okShape = false;
+  try { okShape = validExisting(env, source); } catch { okShape = false; }
+  if (!okShape) return {status: 'invalid', reason: 'not a valid Steam capture of this source (unsupported version or malformed records)'};
   const base = {capturedAt: env.capturedAt, ageDays: Math.floor((Date.now() - Date.parse(env.capturedAt)) / DAY), coverage: env.coverage, records: env.records.length, account: typeof env.account === 'string' ? env.account : null};
   const why = knownConflict(env) ? `known conflict: ${knownConflict(env)}`
     : !binding ? 'no Steam account is bound, so ownership cannot be verified here'
@@ -121,7 +127,7 @@ function productsOf(store, snaps) {
   return {games, nonGameRows: nonGame.length, nonGameKinds: [...new Set(nonGame.map(r => r.kind))]};
 }
 
-export function summarizeStoreEvidence({home = resolveCuratorHome(), now = Date.now(), stores = ['epic', 'gog', 'steam']} = {}) {
+export function summarizeStoreEvidence({home = resolveCuratorHome(), now = Date.now(), stores = ['epic', 'gog', 'steam'], accounts = {}} = {}) {
   let settings = null, settingsProblem = null;
   try { settings = parseSettings(JSON.parse(fs.readFileSync(home.settings, 'utf8'))); } catch (e) { settingsProblem = `settings.json is missing or invalid (${e.code ?? 'invalid record'}); no store cache was read`; }
   const out = {}, snapsByStore = {}, wished = [], partial = {};
@@ -147,16 +153,20 @@ export function summarizeStoreEvidence({home = resolveCuratorHome(), now = Date.
         }
       }
     }
-    // One account per store. The newest canonical snapshot defines the current alias; everything else is excluded and flagged, never combined.
+    // One account per store. Capture freshness is NOT evidence of which account the user chose, so a store whose snapshots carry different aliases is
+    // WITHHELD from every derivation (ownership, wishlist matches, partial evidence) until the user's choice is passed explicitly (`accounts`, CLI
+    // --account <store>=<alias>), which then reads only that alias. Nothing is deleted or merged either way.
     if (store !== 'steam') {
-      const aliasOf = x => x.env.account.alias, newest = [...loaded].sort((a, b) => Date.parse(b.env.capturedAt) - Date.parse(a.env.capturedAt) || Date.parse(b.savedAt) - Date.parse(a.savedAt))[0]; // ties: the later save
-      const aliases = [...new Set(loaded.map(aliasOf))];
+      const aliasOf = x => x.env.account.alias, all = [...loaded, ...(partial[store] ?? [])];
+      const aliases = [...new Set(all.map(aliasOf))], chosen = accounts[store];
+      let use = aliases.length > 1 ? null : aliases[0] ?? null;
       if (aliases.length > 1) {
-        entry.accountConflict = {aliases, usedAlias: aliasOf(newest), note: 'snapshots of this store belong to different local aliases (not verified identities); only the newest alias is used. Ask the user before relying on or combining any of it.'};
-        for (const x of loaded.filter(x => aliasOf(x) !== aliasOf(newest))) { entry.snapshots[x.env.source].status = 'excluded-other-account'; }
-      }
-      snapsByStore[store] = loaded.filter(x => !newest || aliasOf(x) === aliasOf(newest));
-      if (partial[store]) partial[store] = partial[store].filter(x => !newest || aliasOf(x) === aliasOf(newest)); // another alias's partial evidence is excluded too
+        entry.accountConflict = {aliases, resolution: 'withheld', note: 'snapshots of this store belong to different local aliases (not verified identities), so nothing from this store is derived. Ask the user which alias is active, then read again with --account <store>=<alias>; files of other aliases are never merged or deleted.'};
+        if (chosen && aliases.includes(chosen)) { use = chosen; entry.accountConflict.resolution = `reading only the alias the user chose (${chosen})`; }
+      } else if (chosen && aliases.length && chosen !== aliases[0]) { use = null; entry.accountConflict = {aliases, resolution: 'withheld', note: `the requested alias (${chosen}) is not the cached one`}; }
+      for (const x of loaded) if (use === null || aliasOf(x) !== use) { if (aliases.length > 1 || use === null) entry.snapshots[x.env.source].status = 'excluded-account-conflict'; }
+      snapsByStore[store] = loaded.filter(x => use !== null && aliasOf(x) === use);
+      if (partial[store]) partial[store] = partial[store].filter(x => use !== null && aliasOf(x) === use);
     } else snapsByStore[store] = loaded;
     for (const l of snapsByStore[store].filter(x => x.env.source === 'wishlist')) for (const r of l.env.records) if (r.title) wished.push({title: r.title, store, pageStatus: r.pageStatus ?? null, ageDays: entry.snapshots.wishlist.ageDays});
   }
@@ -194,6 +204,8 @@ if (isMain()) {
     const i = process.argv.indexOf('--stores');
     const stores = i > 0 ? (process.argv[i + 1] ?? '').split(',').filter(Boolean) : undefined;
     if (stores && !stores.every(s => ['epic', 'gog', 'steam'].includes(s))) throw new Error('--stores takes a comma-separated list of epic, gog, steam');
-    console.log(JSON.stringify(summarizeStoreEvidence({stores}), null, 2));
+    const accounts = {};
+    process.argv.forEach((a, k) => { if (a === '--account') { const m = /^(epic|gog)=([A-Za-z0-9_-]{1,64})$/.exec(process.argv[k + 1] ?? ''); if (!m) throw new Error('--account takes <epic|gog>=<alias>'); accounts[m[1]] = m[2]; } });
+    console.log(JSON.stringify(summarizeStoreEvidence({stores, accounts}), null, 2));
   } catch (e) { console.error(String(e.message ?? e)); process.exit(1); }
 }

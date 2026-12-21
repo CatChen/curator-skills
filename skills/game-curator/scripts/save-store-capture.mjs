@@ -86,7 +86,7 @@ const SOURCE_CONTRACTS = {
   'gog/wishlist': {
     keys: ['productId', 'title', 'pageStatus', 'evidenceText'],
     check(r, i, e) {
-      if (!(r.productId === undefined || r.productId === null || /^\d{1,20}$/.test(r.productId))) e.push(`record ${i} has an invalid productId`);
+      if (!(r.productId === undefined || r.productId === null || (typeof r.productId === 'string' && /^\d{1,20}$/.test(r.productId)))) e.push(`record ${i} has an invalid productId`);
       if (!text(r.title)) e.push(`record ${i} has an invalid title`);
       if (!optText(r.pageStatus, 80) || !optText(r.evidenceText, 200)) e.push(`record ${i} has an invalid pageStatus or evidenceText`);
     },
@@ -95,21 +95,24 @@ const SOURCE_CONTRACTS = {
 };
 
 // Returns {errors, env}: env is the canonical, minimized copy (stable key order, exact duplicates removed with a warning) or null when invalid.
-export function validateStoreEnvelope(input, {expectCount} = {}) {
+// maxWarnings leaves room for the one warning the saver itself may add, so a saved file always satisfies the contract its reader applies (20).
+export function validateStoreEnvelope(input, {expectCount, maxWarnings = 19} = {}) {
   const errors = [];
   if (!isPlain(input)) return {errors: ['the capture is not a JSON object'], env: null};
   const allowed = ['format', 'version', 'store', 'source', 'capturedAt', 'method', 'coverage', 'warnings', 'diagnostics', 'account', 'records'];
   for (const k of Object.keys(input)) if (!allowed.includes(k)) errors.push(`unexpected envelope field ${k}`);
   if (input.format !== STORE_FORMAT || input.version !== 1) errors.push(`format must be ${STORE_FORMAT} version 1`);
   const {store, source} = input;
-  const contract = SOURCE_CONTRACTS[`${store}/${source}`];
-  if (!STORE_SOURCES[store]) errors.push('store must be epic or gog');
+  // Exact values and own properties only: never consult the prototype chain ("constructor", "__proto__") or coerce a non-string.
+  const known = typeof store === 'string' && Object.hasOwn(STORE_SOURCES, store);
+  const contract = known && typeof source === 'string' && Object.hasOwn(SOURCE_CONTRACTS, `${store}/${source}`) ? SOURCE_CONTRACTS[`${store}/${source}`] : undefined;
+  if (!known) errors.push('store must be epic or gog');
   else if (!contract) errors.push(`${store} has no ${source} source (${STORE_SOURCES[store].join(', ')})`);
   if (!isIso(input.capturedAt)) errors.push('capturedAt must be an ISO-8601 UTC timestamp');
   if (!(typeof input.method === 'string' && /^[a-z0-9-]{1,48}$/.test(input.method))) errors.push('method must be a short lowercase label (for example browser-dom-agent or user-export)');
-  if (!(input.coverage in COVERAGE_RANK)) errors.push('coverage must be complete, partial or unknown');
-  if (!(Array.isArray(input.warnings) && input.warnings.length <= 20 && input.warnings.every(w => text(w, 400)))) errors.push('warnings must be at most 20 short, non-empty strings without payment- or contact-like text');
-  if (!isPlain(input.account) || Object.keys(input.account).join() !== 'alias' || !ALIAS.test(input.account.alias ?? '')) errors.push('account must be {alias} with a local alias of 1-64 letters, digits, - or _ (the user\'s own label, never a store account id)');
+  if (!(typeof input.coverage === 'string' && Object.hasOwn(COVERAGE_RANK, input.coverage))) errors.push('coverage must be complete, partial or unknown');
+  if (!(Array.isArray(input.warnings) && input.warnings.length <= maxWarnings && input.warnings.every(w => text(w, 400)))) errors.push(`warnings must be at most ${maxWarnings} short, non-empty strings without payment- or contact-like text`);
+  if (!isPlain(input.account) || Object.keys(input.account).join() !== 'alias' || typeof input.account.alias !== 'string' || !ALIAS.test(input.account.alias)) errors.push('account must be {alias} with a local alias of 1-64 letters, digits, - or _ (the user\'s own label, never a store account id)');
   if (!Array.isArray(input.records)) errors.push('records must be an array');
   const d = isPlain(input.diagnostics) ? input.diagnostics : null;
   if (!d) errors.push('diagnostics must be an object');
@@ -120,7 +123,7 @@ export function validateStoreEnvelope(input, {expectCount} = {}) {
   for (const k of Object.keys(d)) if (!dKeys.includes(k)) errors.push(`unexpected diagnostics field ${k}`);
   for (const k of ['pagesVisited', 'pagesPending', 'expectedCount']) if (k in d && !count(d[k])) errors.push(`diagnostics.${k} must be a non-negative integer`);
   if ('filters' in d && !['none', 'active', 'unknown'].includes(d.filters)) errors.push('diagnostics.filters must be none, active or unknown');
-  if ('hiddenIncluded' in d && !['true', 'false', 'unknown'].includes(String(d.hiddenIncluded))) errors.push('diagnostics.hiddenIncluded must be true, false or unknown');
+  if ('hiddenIncluded' in d && ![true, false, 'unknown'].includes(d.hiddenIncluded)) errors.push('diagnostics.hiddenIncluded must be true, false or unknown');
   const dr = d.dateRangeObserved;
   if ('dateRangeObserved' in d && !(isPlain(dr) && Object.keys(dr).sort().join() === 'from,to' && isDate(dr.from) && isDate(dr.to))) errors.push('diagnostics.dateRangeObserved must be exactly {from, to} as YYYY-MM-DD');
   if ('notes' in d && !text(d.notes, 400)) errors.push('diagnostics.notes must be a short string without payment- or contact-like text');
@@ -151,7 +154,7 @@ export function validateStoreEnvelope(input, {expectCount} = {}) {
     // The page's own stated count is the independent criterion. A source that shows no count cannot be proven complete: declare partial instead.
     if (!count(d.expectedCount)) errors.push('coverage complete needs diagnostics.expectedCount, the count the page itself showed; if the page shows none, declare partial');
     else if (d.expectedCount !== records.length) errors.push(`coverage complete but expectedCount ${d.expectedCount} differs from ${records.length} unique records`);
-    if (`${store}/${source}` === 'gog/library' && String(d.hiddenIncluded) !== 'true') errors.push('a GOG library is complete only when hidden entries were included (diagnostics.hiddenIncluded true)');
+    if (`${store}/${source}` === 'gog/library' && d.hiddenIncluded !== true) errors.push('a GOG library is complete only when hidden entries were included (diagnostics.hiddenIncluded true)');
   }
   if (errors.length) return {errors, env: null};
   return {errors, env: {format: STORE_FORMAT, version: 1, store, source, capturedAt: input.capturedAt, method: input.method, coverage: input.coverage, warnings,
@@ -204,11 +207,12 @@ export function readStoreFile(file) {
 export function validateSavedStoreFile(v, {store, source} = {}) {
   if (!isPlain(v)) return {errors: ['not an object'], env: null};
   const {evidence, savedAt, recordCount, recordsSha256, ...envelope} = v;
-  const r = validateStoreEnvelope(envelope);
+  let r;
+  try { r = validateStoreEnvelope(envelope, {maxWarnings: 20}); } catch (e) { return {errors: ['the file could not be validated'], env: null}; } // never an exception for one bad file
   if (!r.env) return r;
   const errors = [];
   if (store && (r.env.store !== store || r.env.source !== source)) errors.push(`this file is a ${r.env.store}/${r.env.source} capture, not ${store}/${source}`);
-  if (evidence !== EVIDENCE[`${r.env.store}/${r.env.source}`]) errors.push('evidence kind does not match the source');
+  if (evidence !== EVIDENCE[`${r.env.store}/${r.env.source}`]) /* store and source were validated as own, known values above */ errors.push('evidence kind does not match the source');
   if (recordCount !== r.env.records.length || recordsSha256 !== sha256(JSON.stringify(r.env.records))) errors.push('record count or checksum does not match the records (edited or damaged file)');
   if (!isIso(savedAt)) errors.push('savedAt is missing or invalid');
   return {errors, env: errors.length ? null : r.env, saved: {evidence, savedAt}};
@@ -246,26 +250,29 @@ export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = fa
   for (const x of [C, S]) if (x?.bad) return refuse(x.bad);
 
   // Account continuity across the whole store: every source of one store belongs to one confirmed alias. A different alias anywhere is a conflict,
-  // never combined; after an explicit confirmation the older account's data is kept apart (renamed), not merged or silently overwritten.
-  const others = [];
-  for (const src of STORE_SOURCES[env.store]) if (src !== env.source) for (const n of [`${src}.json`, `${src}.partial.json`]) {
-    let r = null; try { r = readStoreFile(file(n)); } catch { /* unusable files of other sources are not ours to judge */ }
-    if (r?.value?.account?.alias && r.value.account.alias !== env.account.alias) others.push(n);
+  // never combined. After an explicit confirmation EVERY file of the older account in this store (all sources, canonical and partial) is kept apart by
+  // renaming it to <source>.account-<alias>[.partial].json, so the store never holds two aliases as active data afterwards; nothing is deleted.
+  const old = [];
+  for (const src of STORE_SOURCES[env.store]) for (const part of [false, true]) {
+    const n = `${src}${part ? '.partial' : ''}.json`;
+    let r = null; try { r = readStoreFile(file(n)); } catch { /* an unusable file is not ours to judge; same-source ones were refused above */ }
+    const alias = r?.value?.account?.alias;
+    if (typeof alias === 'string' && ALIAS.test(alias) && alias !== env.account.alias) old.push({n, alias, src, part, bytes: r.bytes});
   }
-  const sameSourceOld = [C, S].filter(x => x && x.env.account.alias !== env.account.alias);
-  const changed = others.length > 0 || sameSourceOld.length > 0;
-  if (changed && !allowAccountChange) return refuse(`this ${env.store} capture's account alias (${env.account.alias}) differs from the one already cached (${[...sameSourceOld.map(x => x.env.account.alias), ...others].join(', ')}); different accounts are never merged or replaced silently. Ask the user; if they confirm the change, repeat with --allow-account-change (the older account's files are kept apart)`);
+  const changed = old.length > 0;
+  if (changed && !allowAccountChange) return refuse(`this ${env.store} capture's account alias (${env.account.alias}) differs from the one already cached (${[...new Set(old.map(x => x.alias))].join(', ')}); different accounts are never merged or replaced silently. Ask the user; if they confirm the change, repeat with --allow-account-change (every file of the older account in this store is then kept apart, not deleted)`);
 
   let action = 'create', target = canonical, removeSibling = false;
   const archive = [];
-  if (sameSourceOld.length) {
-    for (const x of sameSourceOld) {
-      const isPartial = x === S, name = `${env.source}.account-${x.env.account.alias}${isPartial ? '.partial' : ''}.json`;
+  if (changed) {
+    for (const x of old) {
+      const name = `${x.src}.account-${x.alias}${x.part ? '.partial' : ''}.json`;
       if (fs.existsSync(file(name))) return refuse(`${name} already exists; nothing was changed`);
-      archive.push([x === S ? sibling : canonical, file(name)]);
+      archive.push([file(x.n), file(name), x.bytes]);
     }
-    action = 'replace';
-  } else if (C) {
+  }
+  if (old.some(x => x.src === env.source)) action = 'replace'; // the older account's file of THIS source was queued above; the new capture takes its slot
+  else if (C) {
     if (atLeast(env, C.env)) { action = 'replace'; removeSibling = !!S && atLeast(env, S.env); }
     else if (COVERAGE_RANK[env.coverage] >= COVERAGE_RANK[C.env.coverage]) return refuse('the capture is older than the cached one');
     else if (!S || atLeast(env, S.env)) { action = 'partial-sibling'; target = sibling; }
@@ -284,6 +291,7 @@ export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = fa
     // Concurrency: BOTH files this decision rested on must be byte-identical to what was read.
     const same = (f, x) => (readFileSafe(f)?.toString('hex') ?? null) === (x?.bytes.toString('hex') ?? null);
     if (!same(canonical, C) || !same(sibling, S)) throw new Error('the cache changed while the capture was prepared; nothing was written');
+    for (const [from, , bytes] of archive) if ((readFileSafe(from)?.toString('hex') ?? null) !== bytes.toString('hex')) throw new Error('the cache changed while the capture was prepared; nothing was written');
     for (const [from, to] of archive) fs.renameSync(from, to);
     fs.renameSync(tmp, target);
   } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }

@@ -340,7 +340,7 @@ t('[2] malformed, foreign, source-mismatched or hand-edited store files cannot c
     assert.ok(!s.acquisition.gog.games.some(g => g.title === 'Injected'), label);
   }
 });
-t('[3] a different alias in ANOTHER source of the same store is a conflict; nothing is combined; old data is kept apart', () => {
+t('[3] a different alias in ANOTHER source of the same store is a conflict; nothing is combined; a confirmed switch keeps every older file apart', () => {
   const home = mkHome(all);
   save(home, gogLibrary());
   const orders = gogOrders({account: {alias: 'fixture-b'}, capturedAt: '2026-03-11T12:00:00Z'});
@@ -349,16 +349,40 @@ t('[3] a different alias in ANOTHER source of the same store is a conflict; noth
   assert.ok(!fs.existsSync(path.join(storeCacheDir(home, 'gog'), 'orders.json')));
   assert.equal(save(home, epicTransactions({account: {alias: 'other-store-alias'}})).applied, true, 'aliases on different stores need not match');
   const ok = save(home, orders, {allowAccountChange: true});
-  assert.equal(ok.applied, true); assert.equal(ok.accountChanged, true);
+  assert.equal(ok.applied, true); assert.equal(ok.accountChanged, true); assert.deepEqual(ok.keepsApart, ['library.account-fixture-a.json']);
+  assert.ok(!fs.existsSync(path.join(storeCacheDir(home, 'gog'), 'library.json')), 'the older account is no longer active data');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(storeCacheDir(home, 'gog'), 'library.account-fixture-a.json'), 'utf8')).account.alias, 'fixture-a', 'and nothing was deleted');
   const s = summarizeStoreEvidence({home, now: NOW});
-  assert.deepEqual(s.stores.gog.accountConflict.aliases.sort(), ['fixture-a', 'fixture-b']); assert.equal(s.stores.gog.accountConflict.usedAlias, 'fixture-b');
-  assert.equal(s.stores.gog.snapshots.library.status, 'excluded-other-account');
-  assert.equal(s.acquisition.gog.games.length, 1, 'only the current alias contributes');
-  // confirmed change of the SAME source keeps the older account's file apart instead of overwriting it
+  assert.equal(s.stores.gog.accountConflict, undefined); assert.equal(s.acquisition.gog.games.length, 1, 'only the new alias contributes');
+  // a confirmed change of the SAME source
   const home2 = mkHome(all); save(home2, gogLibrary());
   const sw = save(home2, gogLibrary({account: {alias: 'fixture-b'}, capturedAt: '2026-03-20T12:00:00Z'}), {allowAccountChange: true});
   assert.deepEqual(sw.keepsApart, ['library.account-fixture-a.json']);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(storeCacheDir(home2, 'gog'), 'library.account-fixture-a.json'), 'utf8')).account.alias, 'fixture-a');
+});
+t('[3 round 2] a confirmed switch with an OLDER export selects the new alias; mixed active aliases fail closed; a scoped read needs the user\'s choice', () => {
+  const home = mkHome(all);
+  save(home, gogLibrary({capturedAt: '2026-03-20T12:00:00Z'})); // alias A, newer
+  save(home, epicWishlist({capturedAt: '2026-03-20T12:00:00Z'}));
+  const older = gogOrders({account: {alias: 'fixture-b'}, capturedAt: '2026-03-10T12:00:00Z'});
+  assert.equal(save(home, older).action, 'refused');
+  assert.equal(save(home, older, {allowAccountChange: true}).accountChanged, true);
+  const s = summarizeStoreEvidence({home, now: NOW});
+  assert.equal(s.stores.gog.snapshots.orders.status, 'ok'); assert.ok(!s.wishlistOwnedElsewhere.some(w => w.title === 'Cinder Postal' && w.ownedIn.some(o => o.evidence.includes('collection-listing'))), 'no match from the old account\'s library');
+  // hand-placed mixed state (for example restored from a backup): nothing is derived until the user chooses
+  const mixed = mkHome(all); save(mixed, gogLibrary()); save(mixed, epicWishlist());
+  const dir = storeCacheDir(mixed, 'gog'), other = JSON.parse(JSON.stringify({...JSON.parse(fs.readFileSync(path.join(dir, 'library.json'), 'utf8'))}));
+  const ordersB = gogOrders({account: {alias: 'fixture-b'}, capturedAt: '2026-03-12T12:00:00Z'}); const tmpHome = mkHome(all); save(tmpHome, ordersB);
+  fs.copyFileSync(path.join(storeCacheDir(tmpHome, 'gog'), 'orders.json'), path.join(dir, 'orders.json'));
+  const withheld = summarizeStoreEvidence({home: mixed, now: NOW});
+  assert.equal(withheld.stores.gog.accountConflict.resolution, 'withheld'); assert.equal(withheld.acquisition.gog.games.length, 0, 'fail closed: no ownership from either alias');
+  assert.equal(withheld.wishlistOwnedElsewhere.length, 0);
+  assert.equal(withheld.stores.gog.snapshots.library.status, 'excluded-account-conflict');
+  const scoped = summarizeStoreEvidence({home: mixed, now: NOW, accounts: {gog: 'fixture-b'}});
+  assert.match(scoped.stores.gog.accountConflict.resolution, /user chose \(fixture-b\)/); assert.deepEqual(scoped.acquisition.gog.games.map(g => g.title), ['Cinder Postal']);
+  const scopedA = summarizeStoreEvidence({home: mixed, now: NOW, accounts: {gog: 'fixture-a'}});
+  assert.ok(scopedA.acquisition.gog.games.length >= 4);
+  assert.equal(summarizeStoreEvidence({home: mixed, now: NOW, accounts: {gog: 'nobody'}}).acquisition.gog.games.length, 0, 'an unknown alias selects nothing');
+  assert.ok(other);
 });
 t('[4] metadata and nested objects obey the same minimization as record text', () => {
   const bad = (mut, re) => { const e = clone(epicTransactions()); mut(e); assert.match(validateStoreEnvelope(e).errors.join(';'), re); };
@@ -368,7 +392,7 @@ t('[4] metadata and nested objects obey the same minimization as record text', (
   bad(e => { e.diagnostics.dateRangeObserved = {from: '2026-01-01', to: '2026-02-01', cookie: 'x'}; }, /exactly \{from, to\}/);
   bad(e => { e.diagnostics.dateRangeObserved = {from: '2026-01-01', to: 'x'}; }, /exactly \{from, to\}/);
   bad(e => { e.diagnostics.extra = 1; }, /unexpected diagnostics field/);
-  bad(e => { e.warnings = new Array(21).fill('ok'); }, /at most 20/);
+  bad(e => { e.warnings = new Array(20).fill('ok'); }, /at most 19/);
   const good = clone(epicTransactions()); good.diagnostics.dateRangeObserved = {from: '2026-01-01', to: '2026-02-10'}; good.warnings = ['history begins in January'];
   const v = validateStoreEnvelope(good); assert.deepEqual(v.errors, []);
   assert.deepEqual(v.env.diagnostics.dateRangeObserved, {from: '2026-01-01', to: '2026-02-10'});
@@ -465,6 +489,44 @@ t('[docs] the aggregate read can be scoped so a store declined this session is n
   const s = summarizeStoreEvidence({home: populated(), now: NOW, stores: ['gog']});
   assert.equal(s.stores.epic.requested, false); assert.deepEqual(s.stores.epic.snapshots, {}); assert.equal(s.stores.steam.authorized, false);
   assert.equal(s.acquisition.epic.games.length, 0); assert.ok(s.acquisition.gog.games.length > 0);
+});
+
+t('[B round 2] a Steam snapshot with a valid binding but an unsupported version or malformed records is not evidence', () => {
+  const mk = f => { const c = steamCapture([{appid: 1, name: 'Cinder Postal'}]); f(c); return c; };
+  const cases = {
+    'version 999': mk(c => { c.version = 999; }), 'string appid': mk(c => { c.records[0].appid = '1'; }), 'zero appid': mk(c => { c.records[0].appid = 0; }),
+    'duplicate appid': mk(c => { c.records.push({...c.records[0]}); }), 'record is a string': mk(c => { c.records = ['x']; }), 'bad coverage': mk(c => { c.coverage = 'sure'; }), 'bad timestamp': mk(c => { c.capturedAt = 'yesterday'; }),
+  };
+  for (const [label, steam] of Object.entries(cases)) {
+    const s = summarizeStoreEvidence({home: populated({...all, steamCache: true}, {steam}), now: NOW});
+    assert.equal(s.stores.steam.snapshots.library.status, 'invalid', label); assert.equal(s.acquisition.steam.games.length, 0, label);
+    assert.ok(!s.wishlistOwnedElsewhere.some(w => w.title === 'Cinder Postal' && w.ownedIn.some(o => o.store === 'steam')), label);
+  }
+  assert.equal(summarizeStoreEvidence({home: populated(), now: NOW}).stores.steam.snapshots.library.status, 'ok', 'a valid legacy-shaped capture still counts');
+});
+t('[C round 2] prototype keys and coerced values are refused; a bad file never fails the summary; save-then-read round-trips at the warning limit', () => {
+  for (const bad of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const e = clone(epicTransactions()); e.store = bad; assert.match(validateStoreEnvelope(e).errors.join(';'), /store must be epic or gog/, bad);
+    const c = clone(epicTransactions()); c.coverage = bad; assert.match(validateStoreEnvelope(c).errors.join(';'), /coverage must be/, bad);
+    const src = clone(epicTransactions()); src.source = bad; assert.ok(validateStoreEnvelope(src).errors.length, bad);
+  }
+  const alias = clone(epicTransactions()); alias.account.alias = 12; assert.match(validateStoreEnvelope(alias).errors.join(';'), /account must be/);
+  const hid = clone(gogLibrary()); hid.diagnostics.hiddenIncluded = 'true'; assert.match(validateStoreEnvelope(hid).errors.join(';'), /hiddenIncluded/);
+  const wl = clone(gogWishlist()); wl.records[0].productId = 1000000010; assert.match(validateStoreEnvelope(wl).errors.join(';'), /invalid productId/);
+  const home = populated();
+  const file = path.join(home.home, 'cache/epic/transactions.json'), good = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const v of [{...good, store: 'constructor'}, {...good, coverage: 'constructor'}, {...good, source: '__proto__'}, {...good, account: {alias: 7}}, 5, null, []]) {
+    fs.writeFileSync(file, JSON.stringify(v));
+    const s = summarizeStoreEvidence({home, now: NOW});
+    assert.equal(s.stores.epic.snapshots.transactions.status, 'invalid'); assert.equal(s.stores.epic.snapshots.wishlist.status, 'ok', 'other sources are unaffected');
+    assert.ok(s.acquisition.gog.games.length > 0);
+  }
+  // exactly the maximum number of input warnings plus one duplicate record: the saver adds a warning and its own file must still read back
+  const rt = clone(gogLibrary()); rt.warnings = new Array(19).fill('minor note'); rt.records.push({...rt.records[0]});
+  const h2 = mkHome(all), r = save(h2, rt); assert.equal(r.applied, true);
+  assert.equal(JSON.parse(fs.readFileSync(r.target, 'utf8')).warnings.length, 20);
+  assert.equal(summarizeStoreEvidence({home: h2, now: NOW}).stores.gog.snapshots.library.status, 'ok', 'the saver\'s own output satisfies the reader\'s contract');
+  assert.match(validateStoreEnvelope({...rt, warnings: new Array(20).fill('x')}).errors.join(';'), /at most 19/);
 });
 
 fs.rmSync(root, {recursive: true, force: true});
