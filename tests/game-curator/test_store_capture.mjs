@@ -561,25 +561,28 @@ t('[round 3] account-change archiving is per file: a same-alias stronger incumbe
 
 // ---- [endpoint] the Epic order-history page script (run in a vm with stubbed fetch; synthetic responses, never the live site) ----------------------
 const epicScript = fs.readFileSync(path.join(scripts, 'claude-code/epic-orders-page.js'), 'utf8');
-function epicCtx(pages, {origin = 'https://accounts.epicgames.com', pathname = '/account/transactions/purchases', failAt, redirectAt} = {}) {
-  const requests = [], downloads = [], revoked = [];
+function epicCtx(pages, {origin = 'https://accounts.epicgames.com', pathname = '/account/transactions/purchases', failAt, redirectAt, rejectAt} = {}) {
+  const requests = [], downloads = [], revoked = [], timers = [];
+  let rejected = false;
   const fetchStub = async url => {
     requests.push(url);
     const tok = new URL(url, 'https://accounts.example').searchParams.get('nextPageToken');
     const i = tok ? Number(tok.split('-')[1]) : 0;
+    if (rejectAt === i && !rejected) { rejected = true; throw new TypeError('network down'); }
     if (failAt === i) return {ok: false, status: 500, redirected: false, json: async () => ({})};
     if (redirectAt === i) return {ok: true, status: 200, redirected: true, json: async () => ({})};
     const page = typeof pages === 'function' ? pages(i) : pages[i];
     return {ok: true, status: 200, redirected: false, json: async () => page};
   };
-  // Delays collapse to 0 and the ten-minute retention timer never fires, so the test neither waits nor keeps the process alive.
-  const timer = (f, ms) => (ms >= 60000 ? 0 : setTimeout(f, 0));
-  const ctx = vm.createContext({fetch: fetchStub, setTimeout: timer, Date, Blob, JSON, Promise, encodeURIComponent, Number, Set, Array, Object,
+  // Delays collapse to 0. Retention timers are recorded and fired by hand, so the test neither waits nor keeps the process alive.
+  const timer = (f, ms) => { if (ms < 60000) return setTimeout(f, 0); timers.push({f, ms, cleared: false}); return {retention: timers.length - 1}; };
+  const clear = id => { if (id && id.retention !== undefined) timers[id.retention].cleared = true; };
+  const ctx = vm.createContext({fetch: fetchStub, setTimeout: timer, clearTimeout: clear, Date, Blob, JSON, Promise, encodeURIComponent, Number, Set, Array, Object,
     URL: {createObjectURL: b => (downloads.push(b), `blob:${downloads.length}`), revokeObjectURL: u => revoked.push(u)}, location: {origin, pathname},
     document: {createElement: () => ({click() {}, remove() {}}), body: {appendChild() {}}}});
   ctx.window = ctx;
   vm.runInContext(epicScript.replace(/await window\.__gcEpicRun\(\{alias: ''\}\);\s*$/, ''), ctx);
-  return {requests, downloads, revoked, ctx, run: lit => vm.runInContext(`window.__gcEpicRun(${lit})`, ctx)};
+  return {requests, downloads, revoked, timers, live: () => timers.filter(t => !t.cleared), ctx, run: lit => vm.runInContext(`window.__gcEpicRun(${lit})`, ctx)};
 }
 const mkOrder = (n, o = {}) => ({orderType: 'PURCHASE', orderId: `F${String(n).padStart(17, '0')}`, createdAtMillis: Date.UTC(2026, 0, 1) + n * 86400000,
   items: [{description: `Fixture Game ${n}`, quantity: 1, amount: 1999, currency: 'USD', offerId: `offer${n}`, namespace: 'ns', giftRecipient: ''}],
@@ -611,8 +614,9 @@ await (async () => {
   assert.deepEqual(by('5').map(r => r.acquisition), ['gift-unknown'], 'a paid item with a recipient is not the user\'s own purchase');
   assert.ok(!JSON.stringify(env).includes('recipient-secret-value'), 'the recipient never reaches the envelope');
   assert.equal(env.coverage, 'partial'); assert.equal(env.diagnostics.listExhausted, true);
-  assert.deepEqual(Object.keys(a.ctx.__gcEpicState).sort(), ['alias', 'autoRelease', 'done', 'failed', 'from', 'gifts', 'ids', 'orders', 'pages', 'records', 'skipped', 'to', 'token', 'tokens', 'url'].sort(), 'only minimized state is held');
-  assert.ok(!JSON.stringify([...a.ctx.__gcEpicState.records]).includes('recipient-secret-value') && !JSON.stringify(a.ctx.__gcEpicState.records).includes('"amount"'), 'no raw order data is retained');
+  const held = a.ctx.__gcEpicState;
+  assert.deepEqual([held.records, held.ids, held.tokens], [null, null, null], 'after completion only the frozen minimized envelope is held');
+  assert.ok(!held.text.includes('recipient-secret-value') && !held.text.includes('"amount"'), 'no raw order data is retained');
   assert.deepEqual(validateStoreEnvelope(env).errors, [], 'the saver accepts the output');
   const home = mkHome(all); assert.equal(save(home, env, {expectCount: 7}).applied, true);
   const ev = summarizeStoreEvidence({home, now: NOW}); const games = ev.acquisition.epic.games;
@@ -660,7 +664,7 @@ await (async () => {
   const bad = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)]), {origin: 'https://example.com', pathname: '/account/transactions/purchases'});
   assert.match((await bad.run(A)).reason, /Transaction History page/); assert.equal(bad.requests.length, 0);
   const badPath = epicCtx(twoPages([mkOrder(0)]), {pathname: '/somewhere/else'}); assert.match((await badPath.run(A)).reason, /Transaction History page/); assert.equal(badPath.requests.length, 0);
-  for (const lit of ['({})', "({alias: ''})", "({alias: '   '})", "({alias: 5})", "({alias: 'x/../y'})"]) {
+  for (const lit of ['({})', "({alias: ''})", "({alias: '   '})", "({alias: 5})", "({alias: 'x/../y'})", "({alias: 'fixture a'})", "({alias: 'a.b'})", "({alias: ' padded '})", `({alias: '${'x'.repeat(65)}'})`]) {
     const c = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)])); assert.match((await c.run(lit)).reason, /alias option is required/, lit); assert.equal(c.requests.length, 0, `${lit}: no request`);
   }
   const pin = epicCtx(twoPages([mkOrder(0), mkOrder(1), mkOrder(2)])); assert.equal((await pin.run("({alias: 'account-a', callBudgetMs: 0})")).inProgress, true);
@@ -669,6 +673,46 @@ await (async () => {
   const redeliver = await pin.run("({alias: 'account-b', deliver: 'download'})"); assert.match(redeliver.reason, /alias differs/); assert.equal(pin.downloads.length, 0, 'collected data is not downloaded under another alias'); assert.equal(pin.requests.length, n2);
   assert.equal((await pin.run("({alias: 'account-a', deliver: 'download'})")).downloadInitiated, true);
   assert.equal((await pin.run("({alias: 'account-a', deliver: 'download'})")).downloadInitiated, true); assert.equal(pin.revoked.length, 1, 'a re-delivery revokes the previous object URL');
+  passed++;
+})();
+await (async () => {
+  const page = [{orders: [mkOrder(0), mkOrder(1)], nextPageToken: null}];
+  // every alias the page accepts is one the saver accepts
+  for (const alias of ['A_b-9', 'x'.repeat(64)]) {
+    const c = epicCtx(page); assert.equal((await c.run(`({alias: '${alias}', deliver: 'download'})`)).done, true);
+    assert.deepEqual(validateStoreEnvelope(JSON.parse(await c.downloads[0].text())).errors, [], alias);
+  }
+  // an older run's expiry cannot delete or revoke a newer one
+  const two = epicCtx(page); await two.run("({alias: 'fixture-epic', deliver: 'download'})");
+  const first = two.timers[0];
+  await two.run("({alias: 'fixture-epic', fresh: true, deliver: 'download'})"); const revokedBefore = two.revoked.length;
+  assert.equal(first.cleared, true); first.f();
+  assert.ok(two.ctx.__gcEpicState.text, 'the newer run keeps its data'); assert.equal(two.revoked.length, revokedBefore); assert.equal(two.live().length, 1);
+  // a failed run holds no records and no pending timer
+  const failed = epicCtx([{orders: [mkOrder(0)], nextPageToken: 'tok-1'}], {failAt: 1}); assert.equal((await failed.run(A)).terminal, true);
+  assert.deepEqual(Object.keys(failed.ctx.__gcEpicState).sort(), ['alias', 'failed', 'pages'], 'failure drops the collected data and keeps only the marker');
+  assert.equal(failed.live().length, 0);
+  // a rejected fetch is terminal, not an exception that a later call silently resumes
+  const net = epicCtx([{orders: [mkOrder(0)], nextPageToken: 'tok-1'}, {orders: [mkOrder(1)], nextPageToken: null}], {rejectAt: 1});
+  const nr = await net.run(A); assert.equal(nr.terminal, true); assert.match(nr.reason, /request or response processing failed/);
+  const count = net.requests.length; assert.equal((await net.run(A)).terminal, true); assert.equal(net.requests.length, count);
+  // an out-of-range timestamp is a skipped row, not a crash
+  const big = epicCtx([{orders: [mkOrder(0), mkOrder(1, {createdAtMillis: 1e30}), mkOrder(2, {createdAtMillis: -1})], nextPageToken: null}]);
+  const br = await big.run(A); assert.equal(br.done, true); assert.equal(br.ordersSkipped, 2); assert.equal(br.records, 1);
+  // an abandoned run expires, one timer at a time, and is not silently collected again
+  const idle = epicCtx([{orders: [mkOrder(0)], nextPageToken: 'tok-1'}, {orders: [mkOrder(1)], nextPageToken: null}]);
+  await idle.run("({alias: 'fixture-epic', callBudgetMs: 0})"); await idle.run("({alias: 'fixture-epic', callBudgetMs: 0})");
+  assert.equal(idle.live().length, 1, 'the expiry restarts on each call of an unfinished run'); assert.equal(idle.live()[0].ms, 600000);
+  idle.live()[0].f(); const ex = await idle.run(A); assert.equal(ex.terminal, true); assert.match(ex.reason, /expired/); assert.equal(idle.requests.length, 0);
+  assert.equal((await idle.run("({alias: 'fixture-epic', fresh: true})")).done, true);
+  // re-delivery is the same capture, does not extend retention, and stops at expiry
+  const again = epicCtx(page); await again.run("({alias: 'fixture-epic', deliver: 'download'})");
+  await new Promise(res => setTimeout(res, 1100)); await again.run("({alias: 'fixture-epic', deliver: 'download'})");
+  assert.equal(await again.downloads[0].text(), await again.downloads[1].text(), 'capturedAt and content are frozen at collection completion');
+  assert.equal(again.timers.length, 1, 're-delivery does not extend retention');
+  const reqs = again.requests.length; again.timers[0].f();
+  assert.equal(again.revoked.length, 2, 'expiry revokes the current object URL (the first was revoked on re-delivery)');
+  assert.equal((await again.run("({alias: 'fixture-epic', deliver: 'download'})")).terminal, true); assert.equal(again.requests.length, reqs); assert.equal(again.downloads.length, 2);
   passed++;
 })();
 t('[endpoint] listExhausted is a Purchases-list diagnostic only: epic/transactions, true, and it never grants or overrides complete', () => {
