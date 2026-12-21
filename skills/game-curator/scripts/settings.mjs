@@ -8,6 +8,9 @@ import path from 'node:path';
 import {b64uDecode, b64uEncode, canonicalSteamId64, fingerprintBytes} from './browser/identity-probe.mjs';
 
 export const BINDING_ALG = 'sha256-salted-v1';
+export const STORE_SCOPES = ['epicCache', 'gogCache'];
+// True only for an explicit `true`; a missing key, like any other value, is not consent.
+export const storeCacheAllowed = (persistence, store) => persistence?.[`${store}Cache`] === true;
 const ALIAS = /^[A-Za-z0-9_-]{1,64}$/;
 const isPlain = o => !!o && typeof o === 'object' && !Array.isArray(o);
 const keysAre = (o, keys) => Object.keys(o).sort().join() === [...keys].sort().join();
@@ -36,7 +39,10 @@ export function parseSteamAccount(a) {
 // Dispatch by version. Returns {version, persistence, steamAccount|null}. Never infers authorization for an unknown version.
 export function parseSettings(s) {
   if (!isPlain(s)) throw new Error('unsupported or invalid settings version');
-  const persistenceOk = p => isPlain(p) && keysAre(p, ['profileAndFeedback', 'steamCache']) && typeof p.profileAndFeedback === 'boolean' && typeof p.steamCache === 'boolean';
+  // epicCache and gogCache are optional per-store cache scopes. ABSENT means no consent (never inherited from steamCache); a file that
+  // omits them is valid and is never rewritten to add them.
+  const persistenceOk = p => isPlain(p) && typeof p.profileAndFeedback === 'boolean' && typeof p.steamCache === 'boolean'
+    && Object.keys(p).every(k => k === 'profileAndFeedback' || k === 'steamCache' || (STORE_SCOPES.includes(k) && typeof p[k] === 'boolean'));
   if (s.version === 1) {
     if (!keysAre(s, ['persistence', 'version']) || !persistenceOk(s.persistence)) throw new Error('invalid version 1 settings record');
     return {version: 1, persistence: s.persistence, steamAccount: null};

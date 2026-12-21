@@ -70,3 +70,24 @@ Development tests: `node tests/game-curator/test_identity.mjs` (fingerprints, na
 ## Curator Home isolation
 
 `node tests/game-curator/test_curator_home.mjs` covers default-home behavior, `CURATOR_HOME` selection for the hook, saver and binder, unusable or unauthorized selected homes (no fallback), explicit `--dest`/`--settings` limits, staged files from another home, and page-supplied destinations, all in scratch directories with a decoy stand-in for the production home. For live acceptance, select a scratch home with the session's `env` setting and never run the hook against the production home.
+
+## Epic Games Store and GOG
+
+Development tests (synthetic fixtures, scratch homes, never the production home): `node tests/game-curator/test_store_capture.mjs` covers the per-store consent scopes (`epicCache`, `gogCache`; legacy Steam-only settings remain valid, unchanged and grant nothing new; grant, revocation and plan-then-apply), the strict record contracts for Epic transactions and wishlist and GOG library, wishlist and orders, free claims, refunds, DLC and consumables, hidden and unknown GOG entries, `complete` claims that diagnostics must back, empty and failed collections, duplicates, truncated or inconsistent handoff (`--expect-count`), a changed account alias, replacement of canonical files (a weaker or older capture never overwrites a stronger one), a malformed existing cache, denied or symlinked destinations, minimization (payment- and contact-like text), and the read-side summary (acquisition states, cross-store candidates, edition ambiguity, staleness, per-store consent on every read). Run it with the existing suites:
+
+```sh
+for t in tests/game-curator/test_*.mjs; do node "$t" || break; done
+python3 -m unittest discover -s tests/book-curator
+```
+
+**Not covered by those tests, and so unverified until dogfooded:** that a signed-in browser session can read the Epic Transaction History, Epic wishlist, GOG library (including hidden entries), GOG wishlist or order history; real pagination, filters, labels and field availability; whether a runtime lets an agent hand an envelope to the saver without a transcription error; and whether the agent follows the instructions unprompted. Do these in a fresh, activated session with a scratch `CURATOR_HOME` (settings recording only the scopes under test) and your own account; keep real captures out of the repository and out of public reports.
+
+Suggested dogfooding checklist (record runtime, browser, the saver's `--dry-run` output and counts versus what the page shows):
+
+1. Epic Transaction History: compare the saved record count and date range with the page; check a free claim, a refunded order, a DLC or in-game purchase and a gift are classified correctly; confirm an item missing from the history is reported as unknown, not unowned.
+2. Epic wishlist: compare membership, order of pages and any label shown.
+3. GOG library: with and without the hidden filter; compare the count and a few product ids; confirm a DLC or extra is not counted as a game; GOG wishlist and (only if useful) order history.
+4. Consent: grant only `epicCache`, then ask a GOG question and confirm no GOG cache is read or written; revoke and confirm the next session ignores the cache without deleting it; decline and confirm no re-offer.
+5. Natural, uncued scenarios (do not mention caches, stores or tools in the prompt): a game wishlisted on Steam but owned or free-claimed on Epic; a title with a remaster or definitive edition on another store; a stated platform preference (for example DRM-free); a later session reusing authorized Epic/GOG evidence; an unsupported browser or partial coverage still producing qualified help; a purchase recommendation that compares offers and verifies price and availability; and an unrelated question that must not trigger onboarding.
+6. A changed signed-in account (different alias) must produce a question and no silent replacement; an interrupted handoff (stop midway) must leave the existing cache intact.
+7. Confirm the agent never claims, buys, edits a wishlist or changes Ignore, and never asks for a password, cookie, token or MFA code.

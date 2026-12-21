@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {b64uDecode} from './browser/identity-probe.mjs';
-import {BINDING_ALG, bindingKey, newSalt, readSettingsFile, saltCheckOf} from './settings.mjs';
+import {BINDING_ALG, STORE_SCOPES, bindingKey, newSalt, readSettingsFile, saltCheckOf} from './settings.mjs';
 import {resolveCuratorHome, assertWithinSelectedHome, guardSelectedHome} from './curator-home.mjs';
 
 const ALIAS = /^[A-Za-z0-9_-]{1,64}$/;
@@ -18,7 +18,9 @@ const sha256 = x => crypto.createHash('sha256').update(x).digest('hex');
 
 // Serialization is fixed so a rewrite changes nothing but the intended fields. A version 1 record stays version 1 (it can hold no binding).
 export function settingsDocument({version = 2, persistence, steamAccount}) {
+  // Optional store scopes are written only when the file already had them or the user just set them, in a fixed order.
   const p = {profileAndFeedback: persistence.profileAndFeedback, steamCache: persistence.steamCache};
+  for (const k of STORE_SCOPES) if (k in persistence) p[k] = persistence[k];
   if (version === 1 && !steamAccount) return JSON.stringify({version: 1, persistence: p}, null, 2) + '\n';
   const doc = {version: 2, persistence: p};
   if (steamAccount) doc.steamAccount = {alias: steamAccount.alias, fingerprint: {alg: steamAccount.fingerprint.alg, salt: steamAccount.fingerprint.salt, value: steamAccount.fingerprint.value}, approvedAt: steamAccount.approvedAt, generation: steamAccount.generation};
@@ -105,7 +107,7 @@ export function planPersistence(file, changes, {apply = false, expect, hooks = {
   let current;
   try { current = readSettingsFile(file); } catch (e) { throw new Error(`settings not usable (nothing changed): ${e.code ?? e.message}`); }
   const keys = Object.keys(changes ?? {});
-  if (!keys.length || !keys.every(k => ['profileAndFeedback', 'steamCache'].includes(k) && typeof changes[k] === 'boolean')) throw new Error('give profileAndFeedback and/or steamCache as true or false');
+  if (!keys.length || !keys.every(k => ['profileAndFeedback', 'steamCache', ...STORE_SCOPES].includes(k) && typeof changes[k] === 'boolean')) throw new Error('give profileAndFeedback, steamCache, epicCache and/or gogCache as true or false');
   const {settings} = current, next = {version: settings.version, persistence: {...settings.persistence, ...changes}, steamAccount: settings.steamAccount};
   const text = settingsDocument(next);
   const plan = {op: 'persistence', file, fromVersion: settings.version, toVersion: settings.version, alias: settings.steamAccount?.alias ?? null, bindingPreserved: !!settings.steamAccount,
@@ -118,7 +120,7 @@ function isMain() {
 }
 
 if (isMain()) {
-  const args = process.argv.slice(2), valued = ['--settings', '--probe', '--alias', '--expect-settings', '--expect-candidate', '--profile-and-feedback', '--steam-cache'];
+  const args = process.argv.slice(2), valued = ['--settings', '--probe', '--alias', '--expect-settings', '--expect-candidate', '--profile-and-feedback', '--steam-cache', '--epic-cache', '--gog-cache'];
   const opt = n => {
     const i = args.indexOf(n);
     if (i < 0) return undefined;
@@ -133,13 +135,13 @@ if (isMain()) {
     const selectedHome = resolveCuratorHome();
     assertWithinSelectedHome(selectedHome, {settings: opt('--settings')});
     const settings = opt('--settings') ?? (selectedHome.source === 'env' ? selectedHome.settings : undefined);
-    if (!['status', 'bind', 'change', 'revoke', 'persistence'].includes(op) || !settings) { console.error('usage: bind-account.mjs <status|bind|change|revoke|persistence> --settings <settings.json> [--probe <file|->] [--alias <alias>] [--profile-and-feedback true|false] [--steam-cache true|false] [--apply --expect-settings <sha> --expect-candidate <sha>]'); process.exit(2); }
+    if (!['status', 'bind', 'change', 'revoke', 'persistence'].includes(op) || !settings) { console.error('usage: bind-account.mjs <status|bind|change|revoke|persistence> --settings <settings.json> [--probe <file|->] [--alias <alias>] [--profile-and-feedback true|false] [--steam-cache true|false] [--epic-cache true|false] [--gog-cache true|false] [--apply --expect-settings <sha> --expect-candidate <sha>]'); process.exit(2); }
     const apply = args.includes('--apply'), expect = apply ? {settingsSha256: opt('--expect-settings'), candidateSha256: opt('--expect-candidate')} : undefined;
     if (op === 'status') {
       const s = readSettingsFile(path.resolve(settings)).settings;
       console.log(JSON.stringify({version: s.version, persistence: s.persistence, bound: !!s.steamAccount, alias: s.steamAccount?.alias ?? null, approvedAt: s.steamAccount?.approvedAt ?? null, salt: s.steamAccount?.fingerprint.salt ?? null}, null, 2));
     } else if (op === 'persistence') {
-      const changes = Object.fromEntries(Object.entries({profileAndFeedback: bool('--profile-and-feedback'), steamCache: bool('--steam-cache')}).filter(([, v]) => v !== undefined));
+      const changes = Object.fromEntries(Object.entries({profileAndFeedback: bool('--profile-and-feedback'), steamCache: bool('--steam-cache'), epicCache: bool('--epic-cache'), gogCache: bool('--gog-cache')}).filter(([, v]) => v !== undefined));
       console.log(JSON.stringify(planPersistence(path.resolve(settings), changes, {apply, expect}), null, 2));
     } else {
       let probe;

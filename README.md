@@ -66,6 +66,8 @@ You can start with a simple question. No import or account is required. If you'd
 
 > Get to know my gaming tastes using my Steam library, wishlist and reviews.
 
+> Look at my Epic and GOG wishlists and what I already own across stores, and tell me what's worth buying or claiming.
+
 > Help me get started with my Goodreads reading history.
 
 For automatic Steam data collection, use Codex Desktop or Claude Code in the Claude desktop app. The Goodreads workflow guides you through downloading your own export. You can also just talk about your favorite games or books.
@@ -76,10 +78,12 @@ Both skills work conversationally with Codex and Claude Code. You can also provi
 
 | Skill | Data sources |
 | --- | --- |
-| [Game Curator](skills/game-curator/SKILL.md) | Steam library, wishlist, reviews and annual Replay reports; your own gaming history and feedback. |
+| [Game Curator](skills/game-curator/SKILL.md) | Steam library, wishlist, reviews and annual Replay reports; Epic Games Store and GOG library or acquisition history and wishlists (experimental); your own gaming history and feedback. |
 | [Book Curator](skills/book-curator/SKILL.md) | Goodreads CSV exports; your own reading lists, files and feedback. |
 
 **Steam:** Game Curator collects data read-only using compatible browser tools in Codex Desktop or Claude Code in the Claude desktop app (built-in browsers or Chrome integrations). Sign in yourself when needed. Collection can be partial. Other runtimes, including standalone CLI sessions, may lack browser access; you can still use existing data or your own gaming history.
+
+**Epic Games Store and GOG (experimental):** Game Curator can use your Epic Transaction History and wishlist, and your GOG library, wishlist and order history, so a game you wishlist on one store but already own or claimed free on another is noticed instead of re-bought. Collection is agent-driven and read-only through the same kinds of browser tools; you sign in and complete any MFA yourself, and nothing is claimed, bought or edited for you. The validation, consent and storage code is tested with synthetic data only; collection from live Epic and GOG pages has not been verified yet and may be partial. Epic does not show your Library on its website, so Epic evidence comes from receipts (including free claims) and is acquisition history, not a complete or authoritative Library. An absent entry is unknown, not proof you do not own a game. Matches across stores are suggestions based on titles, and editions are never merged silently. You can instead paste or supply your own lists, or just talk. See [stores](skills/game-curator/references/stores.md), [Epic](skills/game-curator/references/epic.md) and [GOG](skills/game-curator/references/gog.md).
 
 **Goodreads:** Request and download your CSV from Goodreads' [Import/Export page](https://www.goodreads.com/review/import), then give your AI the file. The optional importer uses Python 3. See the [Goodreads workflow](skills/book-curator/references/goodreads.md). Amazon Kindle and Audible have no built-in integration; with your explicit consent, the curator may try read-only, ad hoc access to your own account where your tools permit it, must stop at any access restriction, and works from files or notes you provide instead. Amazon once showed an AI-access restriction notice, which is a historical observation, not a statement of current policy. A Goodreads to-read shelf indicates interest, not necessarily ownership.
 
@@ -99,7 +103,7 @@ If Codex and Claude Code can access the same authorized persistent directory, th
 
 Your personal data belongs to you. By default, optional persistent files live in `~/.curator/` when the runtime can access your real, user-controlled home. You can inspect or edit them, decline storage, revoke permission, or ask to remove your data.
 
-- Profile and feedback persistence and raw data caching are separate opt-ins.
+- Profile and feedback persistence and raw data caching are separate opt-ins, and each store's cache (Steam, Epic, GOG) is its own opt-in; an existing Steam permission never covers Epic or GOG.
 - Collection is read-only; the skills never ask for your passwords, cookies or tokens.
 - This project adds no telemetry or hosted personal-data backend.
 - Local storage does **not** mean local processing. Your AI runtime, provider and connected tools may process the information you share or authorize them to read.
@@ -113,8 +117,8 @@ Curator Skills starts with Steam and Goodreads, but your interests aren't limite
 ### Game Curator
 
 - [x] Steam
-- [ ] Epic Games Store
-- [ ] GOG
+- [x] Epic Games Store (experimental, not yet verified with live accounts)
+- [x] GOG (experimental, not yet verified with live accounts)
 
 ### Book Curator
 

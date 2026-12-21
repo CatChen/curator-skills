@@ -66,6 +66,8 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 > 通过我的 Steam 游戏库、愿望单和评测，了解我的游戏喜好。
 
+> 看看我的 Epic 和 GOG 愿望单，以及我在各个商店已经拥有的游戏，告诉我哪些值得购买或领取。
+
 > 帮我从 Goodreads 阅读记录开始，了解我的阅读偏好。
 
 如需自动采集 Steam 数据，请使用 Codex Desktop 或 Claude 桌面应用中的 Claude Code。Goodreads 流程会指导你下载自己的导出文件。你也可以直接聊聊自己喜欢的游戏或书籍。
@@ -76,10 +78,12 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 | 技能 | 数据来源 |
 | --- | --- |
-| [Game Curator](skills/game-curator/SKILL.md) | Steam 游戏库、愿望单、评测和年度回顾（Replay）；你自己的游玩记录和反馈。 |
+| [Game Curator](skills/game-curator/SKILL.md) | Steam 游戏库、愿望单、评测和年度回顾（Replay）；Epic Games Store 和 GOG 的游戏库或获取记录与愿望单（实验性）；你自己的游玩记录和反馈。 |
 | [Book Curator](skills/book-curator/SKILL.md) | Goodreads CSV 导出文件；你自己的阅读清单、文件和反馈。 |
 
 **Steam：** Game Curator 使用 Codex Desktop 或 Claude 桌面应用中 Claude Code 的兼容浏览器工具（内置浏览器或 Chrome 集成），以只读方式采集数据。需要登录时，请自行登录。采集结果可能不完整。其他运行环境（包括独立的命令行会话）可能无法访问浏览器；你仍然可以使用现有数据或自己的游玩记录。
+
+**Epic Games Store 和 GOG（实验性）：** Game Curator 可以使用你的 Epic 交易记录（Transaction History）和愿望单，以及 GOG 的游戏库、愿望单和订单记录，这样当你在一个商店的愿望单里有某款游戏、却已在另一个商店拥有或免费领取时，就能发现而不是重复购买。采集由 AI 自主完成，且是只读的，使用同类浏览器工具；你自己登录并完成多重验证，不会替你领取、购买或修改任何内容。校验、授权与存储代码仅用合成数据测试过；尚未用真实的 Epic 和 GOG 页面验证过采集，结果可能不完整。Epic 网站不显示你的游戏库，因此 Epic 的证据来自收据（包括免费领取），属于获取记录，而不是完整或权威的游戏库。没有找到某条记录只代表未知，不代表你没有这款游戏。跨商店的对应关系只是基于标题的参考，版本不会被悄悄合并。你也可以改为提供自己的列表，或者直接聊聊。详见 [stores](skills/game-curator/references/stores.md)、[Epic](skills/game-curator/references/epic.md) 和 [GOG](skills/game-curator/references/gog.md)。
 
 **Goodreads：** 在 Goodreads 的[导入／导出页面](https://www.goodreads.com/review/import)申请并下载 CSV 文件，然后将文件提供给 AI。可选的导入工具使用 Python 3。参见 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 没有内置集成；在你明确同意后，AI 可在工具允许的范围内，对你自己的账号尝试只读的临时访问，遇到任何访问限制即会停止，并改用你提供的文件或笔记。Amazon 曾显示限制 AI 访问的通知，这只是历史观察，不代表当前政策。Goodreads 的待读书架只代表阅读意向，并不一定意味着你已经拥有这些书。
 
@@ -99,7 +103,7 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 你的个人数据属于你。如果运行环境能够访问你真实且由你控制的用户主目录，可选的持久化文件默认保存在 `~/.curator/` 中。你可以查看或编辑这些文件、拒绝存储、撤销许可，或要求删除自己的数据。
 
-- 偏好档案和反馈的持久化存储，与原始数据缓存，需要分别获得你的明确同意。
+- 偏好档案和反馈的持久化存储，与原始数据缓存，需要分别获得你的明确同意；每个商店（Steam、Epic、GOG）的缓存也各自独立授权，已有的 Steam 授权不会涵盖 Epic 或 GOG。
 - 数据采集为只读操作；技能不会索要你的密码、Cookie 或令牌。
 - 本项目不添加遥测功能，也不提供托管个人数据的后端服务。
 - 本地存储**不等于**本地处理。AI 运行环境、服务提供商和已连接的工具可能会处理你分享或授权读取的信息。
@@ -113,8 +117,8 @@ Curator Skills 从 Steam 和 Goodreads 起步，但你的兴趣并不局限于�
 ### Game Curator
 
 - [x] Steam
-- [ ] Epic Games Store
-- [ ] GOG
+- [x] Epic Games Store（实验性，尚未用真实账户验证）
+- [x] GOG（实验性，尚未用真实账户验证）
 
 ### Book Curator
 
