@@ -15,12 +15,16 @@ import {resolveCuratorHome, assertWithinSelectedHome, guardSelectedHome} from '.
 const ALIAS = /^[A-Za-z0-9_-]{1,64}$/;
 const isPlain = o => !!o && typeof o === 'object' && !Array.isArray(o);
 const sha256 = x => crypto.createHash('sha256').update(x).digest('hex');
+// Persistence compared and hashed in ONE canonical key order (the order settingsDocument writes), so the order the keys happened to be added in
+// (for example gogCache before epicCache) never makes a correct write look like a failed read-back.
+const PERSISTENCE_ORDER = ['profileAndFeedback', 'steamCache', ...STORE_SCOPES];
+const canonPersistence = p => Object.fromEntries(PERSISTENCE_ORDER.filter(k => k in p).map(k => [k, p[k]]));
+const samePersistence = (a, b) => JSON.stringify(canonPersistence(a)) === JSON.stringify(canonPersistence(b));
 
 // Serialization is fixed so a rewrite changes nothing but the intended fields. A version 1 record stays version 1 (it can hold no binding).
 export function settingsDocument({version = 2, persistence, steamAccount}) {
   // Optional store scopes are written only when the file already had them or the user just set them, in a fixed order.
-  const p = {profileAndFeedback: persistence.profileAndFeedback, steamCache: persistence.steamCache};
-  for (const k of STORE_SCOPES) if (k in persistence) p[k] = persistence[k];
+  const p = canonPersistence(persistence);
   if (version === 1 && !steamAccount) return JSON.stringify({version: 1, persistence: p}, null, 2) + '\n';
   const doc = {version: 2, persistence: p};
   if (steamAccount) doc.steamAccount = {alias: steamAccount.alias, fingerprint: {alg: steamAccount.fingerprint.alg, salt: steamAccount.fingerprint.salt, value: steamAccount.fingerprint.value}, approvedAt: steamAccount.approvedAt, generation: steamAccount.generation};
@@ -98,7 +102,7 @@ export function planBinding(file, {op, probe, alias, apply = false, expect, now 
     previousAlias: settings.steamAccount?.alias ?? null, candidateSha256: sha256(JSON.stringify(candidate)),
     followUp: op === 'revoke' ? 'Caches and personal files were not touched; later captures need a manual account confirmation.'
       : op === 'change' ? 'Ask the user explicitly whether the existing profile and feedback may be reused for the new account; reuse is the user\'s decision, never assumed. Nothing was deleted, rewritten or reassigned, and caches captured under the previous binding are not merged or reassigned.' : null};
-  return commit(file, current, text, s => JSON.stringify(s.persistence) === JSON.stringify(settings.persistence) && bindingKey(s.steamAccount) === bindingKey(next.steamAccount), {apply, expect, plan, hooks});
+  return commit(file, current, text, s => samePersistence(s.persistence, settings.persistence) && bindingKey(s.steamAccount) === bindingKey(next.steamAccount), {apply, expect, plan, hooks});
 }
 
 // Edit the persistence choices of an existing settings file. A binding and the file's version are preserved exactly.
@@ -111,8 +115,8 @@ export function planPersistence(file, changes, {apply = false, expect, hooks = {
   const {settings} = current, next = {version: settings.version, persistence: {...settings.persistence, ...changes}, steamAccount: settings.steamAccount};
   const text = settingsDocument(next);
   const plan = {op: 'persistence', file, fromVersion: settings.version, toVersion: settings.version, alias: settings.steamAccount?.alias ?? null, bindingPreserved: !!settings.steamAccount,
-    persistence: next.persistence, candidateSha256: sha256(JSON.stringify(['persistence', next.persistence])), followUp: null};
-  return commit(file, current, text, s => JSON.stringify(s.persistence) === JSON.stringify(next.persistence) && bindingKey(s.steamAccount) === bindingKey(settings.steamAccount) && s.version === settings.version, {apply, expect, plan, hooks});
+    persistence: canonPersistence(next.persistence), candidateSha256: sha256(JSON.stringify(['persistence', canonPersistence(next.persistence)])), followUp: null};
+  return commit(file, current, text, s => samePersistence(s.persistence, next.persistence) && bindingKey(s.steamAccount) === bindingKey(settings.steamAccount) && s.version === settings.version, {apply, expect, plan, hooks});
 }
 
 function isMain() {

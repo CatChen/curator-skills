@@ -13,7 +13,7 @@ export const epicTransactions = (extra = {}) => base('epic', 'transactions', [
   tx({orderId: 'ORD-3', title: 'Brass Tide', date: '2026-01-20', status: 'refunded'}),
   tx({orderId: 'ORD-4', title: 'Moss Garden: Night Pack', date: '2026-02-01', kind: 'dlc'}),
   tx({orderId: 'ORD-5', title: '500 Gems', date: '2026-02-02', kind: 'consumable'}),
-  tx({orderId: 'ORD-6', title: 'Quiet Orbit', date: '2026-02-03', kind: 'game', acquisition: 'gift'}),
+  tx({orderId: 'ORD-6', title: 'Quiet Orbit', date: '2026-02-03', kind: 'game', acquisition: 'gift-received'}),
   tx({orderId: 'ORD-7', title: 'Glass Harbor Definitive Edition', date: '2026-02-10'}),
 ], extra);
 export const epicWishlist = (extra = {}) => base('epic', 'wishlist', [

@@ -14,7 +14,7 @@ Community-documented internal endpoints (for example `/account/getFilteredProduc
 
 ## Library: what to record
 
-`{productId, title, kind, hidden, evidenceText?}` per entry. `productId` is the numeric id the page shows; `kind` is `game`, `dlc`, `pack`, `other` (soundtracks, extras) or `unknown`; `hidden` is `true`, `false` or `null` when the page does not say. Check filters and the hidden/visible toggle explicitly. Diagnostics must say whether hidden entries were included (`hiddenIncluded` true, false or unknown): the saver accepts a GOG library as `complete` only with hidden entries included, no filter, all pages visited and a matching count; otherwise declare `partial`.
+`{productId, title, kind, hidden, evidenceText?}` per entry. `productId` is the numeric id the page shows (omit it, or `null`, for a pasted list that has none); `kind` is `game`, `dlc`, `pack`, `other` (soundtracks, extras) or `unknown`; `hidden` is `true`, `false` or `null` when the page does not say. Check filters and the hidden/visible toggle explicitly. Diagnostics must say whether hidden entries were included (`hiddenIncluded` true, false or unknown): the saver accepts a GOG library as `complete` only with hidden entries included, no filter, all pages visited and the page's own stated count matching the unique records; otherwise declare `partial`.
 
 ## Wishlist and orders
 

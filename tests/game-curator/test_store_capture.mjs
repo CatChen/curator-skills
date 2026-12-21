@@ -83,7 +83,7 @@ t('Epic receipts: free claim, refund, DLC, consumable and gift stay distinct fac
   assert.equal(by['Brass Tide'].status, 'refunded');
   assert.equal(by['Moss Garden: Night Pack'].kind, 'dlc');
   assert.equal(by['500 Gems'].kind, 'consumable');
-  assert.equal(by['Quiet Orbit'].acquisition, 'gift');
+  assert.equal(by['Quiet Orbit'].acquisition, 'gift-received');
   assert.equal(file.recordCount, 7);
 });
 t('GOG library keeps hidden entries and unknown hidden state distinct from visible', () => {
@@ -199,14 +199,17 @@ t('the real default home is never touched: a decoy HOME is used and stays empty'
 
 // ---- Read side: ownership evidence, consent, staleness, and derived cross-store candidates --------------------------------------------------
 const NOW = Date.parse('2026-03-14T00:00:00Z');
-function populated(persistence = {...all, steamCache: true}) {
+const b64u = b => Buffer.from(b).toString('base64url');
+const GEN = b64u(Buffer.alloc(16, 7)), OLD_GEN = b64u(Buffer.alloc(16, 9));
+const bindingRecord = {alias: 'fixture-steam', fingerprint: {alg: 'sha256-salted-v1', salt: b64u(Buffer.alloc(16, 3)), value: 'a'.repeat(64)}, approvedAt: '2026-01-01T00:00:00Z', generation: GEN};
+const settingsV2 = (p, binding = bindingRecord) => JSON.stringify(binding ? {version: 2, persistence: p, steamAccount: binding} : {version: 2, persistence: p}) + '\n';
+const steamCapture = (records, {generation = GEN, result = 'match', alias = 'fixture-steam'} = {}) => ({...steamLibrary(records), account: alias, diagnostics: {attestations: {identity: {result, generation, ownership: 'verified', by: 'binding'}}}});
+function populated(persistence = {...all, steamCache: true}, {steam = steamCapture([{appid: 1, name: 'Moss Garden'}, {appid: 2, name: null}, {appid: 3, name: 'Old Signal'}]), binding = bindingRecord} = {}) {
   const home = mkHome(persistence);
-  // write directly through the saver under full consent, then re-authorize per the scenario
-  const full = mkHome(all); full.home = home.home; full.settings = home.settings; full.cache = home.cache;
-  fs.writeFileSync(home.settings, settingsJson(all));
-  for (const e of [epicTransactions(), epicWishlist(), gogLibrary(), gogWishlist(), gogOrders()]) save(home, e);
-  fs.writeFileSync(path.join(home.cache, 'library.json'), JSON.stringify(steamLibrary([{appid: 1, name: 'Moss Garden'}, {appid: 2, name: null}, {appid: 3, name: 'Old Signal'}])));
-  fs.writeFileSync(home.settings, settingsJson(persistence));
+  fs.writeFileSync(home.settings, settingsV2(all, binding)); // full consent while the fixtures are saved through the saver
+  for (const e of [epicTransactions(), epicWishlist(), gogLibrary(), gogWishlist(), gogOrders()]) assert.equal(save(home, e).applied, true);
+  fs.writeFileSync(path.join(home.cache, 'library.json'), JSON.stringify(steam));
+  fs.writeFileSync(home.settings, settingsV2(persistence, binding));
   return home;
 }
 t('evidence summary: acquisition states, refund, non-game rows and free claims', () => {
@@ -258,7 +261,7 @@ t('stale, partial and unknown ownership stay visible', () => {
   const fresh = summarizeStoreEvidence({home, now: NOW});
   assert.equal(fresh.stores.gog.snapshots.library.stale, false);
   fs.writeFileSync(path.join(home.cache, '..', 'gog', 'library.partial.json'), '{}');
-  assert.match(summarizeStoreEvidence({home, now: NOW}).stores.gog.snapshots.library.partialSibling, /kept separately/);
+  assert.equal(summarizeStoreEvidence({home, now: NOW}).stores.gog.snapshots.library.partial.status, 'invalid', 'an invalid sibling is reported invalid, never trusted');
   const none = summarizeStoreEvidence({home: mkHome(all), now: NOW});
   assert.equal(none.stores.epic.snapshots.transactions.status, 'missing');
   assert.equal(none.acquisition.epic.games.length, 0, 'no data means unknown, not "owns nothing"');
@@ -270,6 +273,198 @@ t('refund after purchase of the same title is unresolved, not owned', () => {
   const home = mkHome(all); assert.equal(save(home, env).applied, true);
   const g = summarizeStoreEvidence({home, now: NOW}).acquisition.epic.games.find(x => x.title === 'Moss Garden');
   assert.equal(g.state, 'unresolved-refund-and-acquisition');
+});
+
+// ================= Review round 1 regressions (PR #34): each case below reproduces a reported defect =========================================
+t('[1] ancestor and leaf symlinks cannot move the cache outside the selected home (save, dry-run and summary)', () => {
+  for (const level of ['cache', 'leaf']) {
+    const home = mkHome({...all, steamCache: true}), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-escape-'));
+    fs.rmSync(path.join(home.home, 'cache'), {recursive: true});
+    if (level === 'cache') fs.symlinkSync(outside, path.join(home.home, 'cache'));
+    else { fs.mkdirSync(path.join(home.home, 'cache')); fs.symlinkSync(outside, path.join(home.home, 'cache/epic')); }
+    assert.throws(() => save(home, epicTransactions()), /not a plain directory/, level);
+    assert.throws(() => saveStoreCapture(epicTransactions(), {home, apply: false}), /not a plain directory/, `${level} dry-run`);
+    assert.deepEqual(fs.readdirSync(outside), [], `${level}: nothing was written or created outside`);
+    // a pre-seeded foreign file in the outside directory must not be read by the summary either
+    fs.mkdirSync(path.join(outside, 'epic'), {recursive: true}); fs.writeFileSync(path.join(outside, 'epic/transactions.json'), JSON.stringify(epicTransactions()));
+    if (level === 'cache') fs.mkdirSync(path.join(outside, 'steam'));
+    const s = summarizeStoreEvidence({home, now: NOW});
+    assert.match(s.stores.epic.problem, /not a plain directory/); assert.equal(s.acquisition.epic.games.length, 0, `${level}: summary did not read outside the home`);
+    assert.match(s.stores.steam.problem ?? '', level === 'cache' ? /not a plain directory/ : /^$/);
+    fs.rmSync(outside, {recursive: true});
+  }
+});
+t('[1] the destination is validated before anything is read or created', () => {
+  const home = mkHome(all); fs.mkdirSync(path.join(home.home, 'cache/gog'));
+  fs.writeFileSync(path.join(home.home, 'cache/gog/library.json'), '{broken');
+  fs.rmSync(path.join(home.home, 'cache/gog'), {recursive: true}); fs.symlinkSync(path.join(root, 'nowhere'), path.join(home.home, 'cache/gog')); // dangling link
+  assert.throws(() => save(home, gogLibrary()), /not a plain directory/);
+  assert.equal(fs.existsSync(path.join(root, 'nowhere')), false, 'a dangling link target was not created');
+});
+t('[2] Steam data from another binding generation, a conflict, no binding or a mismatched source is not ownership', () => {
+  const bad = {
+    'different generation': {steam: steamCapture([{appid: 1, name: 'Cinder Postal'}], {generation: OLD_GEN})},
+    'missing generation': {steam: (() => { const c = steamCapture([{appid: 1, name: 'Cinder Postal'}]); delete c.diagnostics.attestations.identity.generation; return c; })()},
+    'mismatch verdict': {steam: steamCapture([{appid: 1, name: 'Cinder Postal'}], {result: 'mismatch'})},
+    'different alias': {steam: steamCapture([{appid: 1, name: 'Cinder Postal'}], {alias: 'someone-else'})},
+    'wrong source': {steam: {...steamCapture([{appid: 1, name: 'Cinder Postal'}]), source: 'wishlist'}},
+    'null rows': {steam: {...steamCapture([{appid: 1, name: 'Cinder Postal'}]), records: [null]}},
+  };
+  for (const [label, o] of Object.entries(bad)) {
+    const s = summarizeStoreEvidence({home: populated({...all, steamCache: true}, o), now: NOW});
+    assert.notEqual(s.stores.steam.snapshots.library.status, 'ok', label);
+    assert.equal(s.acquisition.steam.games.length, 0, `${label}: nothing derived from it`);
+    assert.ok(!s.duplicateOwnershipCandidates.some(c => c.members.some(m => m.store === 'steam')), label);
+  }
+  const unbound = summarizeStoreEvidence({home: populated({...all, steamCache: true}, {binding: null}), now: NOW}); // v2 record with steamAccount: undefined => no binding key
+  assert.equal(unbound.stores.steam.snapshots.library.status, 'excluded'); assert.match(unbound.stores.steam.snapshots.library.reason, /no Steam account is bound/);
+  const ok = summarizeStoreEvidence({home: populated(), now: NOW});
+  assert.equal(ok.stores.steam.snapshots.library.status, 'ok');
+  const foreignWish = summarizeStoreEvidence({home: populated({...all, steamCache: true}, {steam: steamCapture([{appid: 1, name: 'Salt Meridian'}], {generation: OLD_GEN})}), now: NOW});
+  assert.ok(!foreignWish.wishlistOwnedElsewhere.some(w => w.title === 'Salt Meridian'), 'a foreign Steam library does not make an Epic wishlist item "owned elsewhere"');
+});
+t('[2] malformed, foreign, source-mismatched or hand-edited store files cannot crash or feed the summary', () => {
+  const home = populated();
+  const dir = path.join(home.home, 'cache/gog'), good = JSON.parse(fs.readFileSync(path.join(dir, 'library.json'), 'utf8'));
+  const cases = {
+    'null row': {...good, records: [null]},
+    'edited records (checksum)': {...good, records: [...good.records, {productId: '9', title: 'Injected', kind: 'game', hidden: false}]},
+    'wrong source': {...good, source: 'wishlist'},
+    'foreign format': {...good, format: 'something-else'},
+    'extra field': {...good, records: good.records.map(r => ({...r, cookie: 'x'}))},
+  };
+  for (const [label, v] of Object.entries(cases)) {
+    fs.writeFileSync(path.join(dir, 'library.json'), JSON.stringify(v));
+    const s = summarizeStoreEvidence({home, now: NOW});
+    assert.equal(s.stores.gog.snapshots.library.status, 'invalid', label);
+    assert.ok(!s.acquisition.gog.games.some(g => g.title === 'Injected'), label);
+  }
+});
+t('[3] a different alias in ANOTHER source of the same store is a conflict; nothing is combined; old data is kept apart', () => {
+  const home = mkHome(all);
+  save(home, gogLibrary());
+  const orders = gogOrders({account: {alias: 'fixture-b'}, capturedAt: '2026-03-11T12:00:00Z'});
+  const r = save(home, orders);
+  assert.equal(r.action, 'refused'); assert.match(r.reason, /differs/);
+  assert.ok(!fs.existsSync(path.join(storeCacheDir(home, 'gog'), 'orders.json')));
+  assert.equal(save(home, epicTransactions({account: {alias: 'other-store-alias'}})).applied, true, 'aliases on different stores need not match');
+  const ok = save(home, orders, {allowAccountChange: true});
+  assert.equal(ok.applied, true); assert.equal(ok.accountChanged, true);
+  const s = summarizeStoreEvidence({home, now: NOW});
+  assert.deepEqual(s.stores.gog.accountConflict.aliases.sort(), ['fixture-a', 'fixture-b']); assert.equal(s.stores.gog.accountConflict.usedAlias, 'fixture-b');
+  assert.equal(s.stores.gog.snapshots.library.status, 'excluded-other-account');
+  assert.equal(s.acquisition.gog.games.length, 1, 'only the current alias contributes');
+  // confirmed change of the SAME source keeps the older account's file apart instead of overwriting it
+  const home2 = mkHome(all); save(home2, gogLibrary());
+  const sw = save(home2, gogLibrary({account: {alias: 'fixture-b'}, capturedAt: '2026-03-20T12:00:00Z'}), {allowAccountChange: true});
+  assert.deepEqual(sw.keepsApart, ['library.account-fixture-a.json']);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(storeCacheDir(home2, 'gog'), 'library.account-fixture-a.json'), 'utf8')).account.alias, 'fixture-a');
+});
+t('[4] metadata and nested objects obey the same minimization as record text', () => {
+  const bad = (mut, re) => { const e = clone(epicTransactions()); mut(e); assert.match(validateStoreEnvelope(e).errors.join(';'), re); };
+  bad(e => { e.warnings = ['contact me at me@example.com']; }, /warnings must be/);
+  bad(e => { e.warnings = ['card 4111 1111 1111 1111']; }, /warnings must be/);
+  bad(e => { e.diagnostics.notes = 'token 123456789012345'; }, /notes must be/);
+  bad(e => { e.diagnostics.dateRangeObserved = {from: '2026-01-01', to: '2026-02-01', cookie: 'x'}; }, /exactly \{from, to\}/);
+  bad(e => { e.diagnostics.dateRangeObserved = {from: '2026-01-01', to: 'x'}; }, /exactly \{from, to\}/);
+  bad(e => { e.diagnostics.extra = 1; }, /unexpected diagnostics field/);
+  bad(e => { e.warnings = new Array(21).fill('ok'); }, /at most 20/);
+  const good = clone(epicTransactions()); good.diagnostics.dateRangeObserved = {from: '2026-01-01', to: '2026-02-10'}; good.warnings = ['history begins in January'];
+  const v = validateStoreEnvelope(good); assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.env.diagnostics.dateRangeObserved, {from: '2026-01-01', to: '2026-02-10'});
+  const home = mkHome(all); const r = save(home, good); assert.ok(!/cookie|@/.test(fs.readFileSync(r.target, 'utf8')));
+});
+t('[5] a stronger, newer partial sibling is never overwritten or deleted by a weaker or older capture', () => {
+  const home = mkHome(all), dir = storeCacheDir(home, 'epic'), sib = path.join(dir, 'transactions.partial.json');
+  save(home, epicTransactions()); // complete, Mar 10
+  const part = epicTransactions({coverage: 'partial', capturedAt: '2026-03-20T12:00:00Z'}); part.records = part.records.slice(0, 4); part.diagnostics = {pagesVisited: 1, pagesPending: 2};
+  assert.equal(save(home, part).action, 'partial-sibling');
+  const sibBefore = fs.readFileSync(sib, 'utf8');
+  const weakerOlder = epicTransactions({coverage: 'unknown', capturedAt: '2026-03-15T12:00:00Z'}); weakerOlder.records = weakerOlder.records.slice(0, 1); weakerOlder.diagnostics = {};
+  const r = save(home, weakerOlder);
+  assert.equal(r.action, 'refused'); assert.match(r.reason, /weaker and older/); assert.equal(fs.readFileSync(sib, 'utf8'), sibBefore);
+  // a canonical replacement older than the sibling must not delete the newer sibling
+  const mid = save(home, epicTransactions({capturedAt: '2026-03-15T12:00:00Z'}));
+  assert.equal(mid.action, 'replace'); assert.equal(mid.removesPartialSibling, false); assert.equal(fs.readFileSync(sib, 'utf8'), sibBefore, 'the newer partial survived');
+  // an invalid or foreign sibling blocks the write and is preserved
+  fs.writeFileSync(sib, '{"hello":1}');
+  const blocked = save(home, epicTransactions({capturedAt: '2026-03-25T12:00:00Z'}));
+  assert.equal(blocked.action, 'refused'); assert.match(blocked.reason, /not a valid capture/); assert.equal(fs.readFileSync(sib, 'utf8'), '{"hello":1}');
+});
+t('[5] usable partial evidence is exposed separately and qualified, and concurrency covers both files', () => {
+  const home = mkHome(all), dir = storeCacheDir(home, 'epic');
+  save(home, epicTransactions());
+  const part = epicTransactions({coverage: 'partial', capturedAt: '2026-03-12T12:00:00Z'}); part.records = [{...part.records[1], orderId: 'ORD-NEW', title: 'Pale Ember'}]; part.diagnostics = {pagesVisited: 1, pagesPending: 1};
+  save(home, part);
+  const s = summarizeStoreEvidence({home, now: NOW});
+  assert.equal(s.stores.epic.snapshots.transactions.partial.status, 'ok'); assert.equal(s.stores.epic.snapshots.transactions.partial.newerThanCanonical, true);
+  assert.ok(s.acquisitionPartial.epic.games.some(g => g.title === 'Pale Ember'), 'visible as qualified partial evidence');
+  assert.ok(!s.acquisition.epic.games.some(g => g.title === 'Pale Ember'), 'but not merged into the canonical derivation');
+  // either file changing between the read and the write is detected, and the capture is not written
+  const next = () => epicTransactions({capturedAt: '2026-03-30T12:00:00Z'});
+  const sibBytes = fs.readFileSync(path.join(dir, 'transactions.partial.json'), 'utf8'), canBytes = fs.readFileSync(path.join(dir, 'transactions.json'), 'utf8');
+  assert.throws(() => saveStoreCapture(next(), {home, apply: true, hooks: {beforeCommit: () => fs.appendFileSync(path.join(dir, 'transactions.partial.json'), ' ')}}), /changed while/);
+  assert.equal(fs.readFileSync(path.join(dir, 'transactions.json'), 'utf8'), canBytes, 'canonical untouched after the race');
+  fs.writeFileSync(path.join(dir, 'transactions.partial.json'), sibBytes);
+  assert.throws(() => saveStoreCapture(next(), {home, apply: true, hooks: {beforeCommit: () => fs.appendFileSync(path.join(dir, 'transactions.json'), ' ')}}), /changed while/);
+  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.tmp')), [], 'no temporary file left behind');
+});
+t('[6] sequential scope opt-ins in either order succeed and keep every scope (settings and binding)', () => {
+  for (const order of [['gogCache', 'epicCache'], ['epicCache', 'gogCache']]) {
+    const home = mkHome({profileAndFeedback: true, steamCache: true});
+    for (const k of order) { const p = planPersistence(home.settings, {[k]: true}); const r = planPersistence(home.settings, {[k]: true}, {apply: true, expect: {settingsSha256: p.settingsSha256, candidateSha256: p.candidateSha256}}); assert.equal(r.applied, true, order.join()); }
+    assert.deepEqual(parseSettings(JSON.parse(fs.readFileSync(home.settings, 'utf8'))).persistence, {profileAndFeedback: true, steamCache: true, epicCache: true, gogCache: true});
+  }
+  // a file that already holds the keys in the opposite insertion order, then an unrelated change
+  const home = mkHome('{"version":1,"persistence":{"gogCache":true,"profileAndFeedback":true,"steamCache":false,"epicCache":false}}\n', {version1: false});
+  const p = planPersistence(home.settings, {epicCache: true}); assert.equal(planPersistence(home.settings, {epicCache: true}, {apply: true, expect: {settingsSha256: p.settingsSha256, candidateSha256: p.candidateSha256}}).applied, true);
+  // binding operations preserve and verify the scopes of a file written in any key order
+  const bound = mkHome(settingsV2({gogCache: true, profileAndFeedback: true, steamCache: true, epicCache: true}), {version1: false});
+  const rv = planBinding(bound.settings, {op: 'revoke'}); const done = planBinding(bound.settings, {op: 'revoke', apply: true, expect: {settingsSha256: rv.settingsSha256, candidateSha256: rv.candidateSha256}});
+  assert.equal(done.applied, true); assert.equal(parseSettings(JSON.parse(fs.readFileSync(bound.settings, 'utf8'))).persistence.gogCache, true);
+});
+t('[7] ambiguous or non-owned transactions are never ownership', () => {
+  const env = epicTransactions(); const R = (o) => ({orderId: `X-${n++}`, title: 'Title', date: '2026-02-01', kind: 'game', status: 'completed', acquisition: 'purchase', ...o});
+  env.records = [R({title: 'Kind Unknown', kind: 'unknown'}), R({title: 'Gift Sent', acquisition: 'gift-sent'}), R({title: 'Gift Unknown', acquisition: 'gift-unknown'}), R({title: 'Gift Received', acquisition: 'gift-received'}),
+    R({title: 'Sub Game', acquisition: 'subscription'}), R({title: 'Unknown Acq', acquisition: 'unknown'}), R({title: 'Status Unknown', status: 'unknown'}), R({title: 'Bought', acquisition: 'purchase'}), R({title: 'Redeemed', acquisition: 'code-redemption'})];
+  env.diagnostics.expectedCount = env.records.length;
+  const home = mkHome(all); assert.equal(save(home, env).applied, true);
+  const g = Object.fromEntries(summarizeStoreEvidence({home, now: NOW}).acquisition.epic.games.map(x => [x.title, x.state]));
+  assert.deepEqual(g, {'Kind Unknown': 'uncertain-kind', 'Gift Sent': 'outgoing-gift-only', 'Gift Unknown': 'acquisition-unclear', 'Gift Received': 'acquired', 'Sub Game': 'acquisition-unclear', 'Unknown Acq': 'acquisition-unclear', 'Status Unknown': 'acquisition-unclear', Bought: 'acquired', Redeemed: 'acquired'});
+  const wish = gogWishlist(); wish.records = [{productId: '1', title: 'Gift Sent'}, {productId: '2', title: 'Kind Unknown'}, {productId: '3', title: 'Bought'}]; wish.diagnostics.expectedCount = 3;
+  assert.equal(save(home, wish).applied, true);
+  assert.deepEqual(summarizeStoreEvidence({home, now: NOW}).wishlistOwnedElsewhere.map(w => w.title), ['Bought'], 'only real ownership leaks into suggestions');
+  const owned = summarizeStoreEvidence({home: populated(), now: NOW}).wishlistOwnedElsewhere.find(w => w.title === 'Cinder Postal').ownedIn[0];
+  assert.deepEqual([...owned.evidence].sort(), ['acquisition-history', 'collection-listing']); assert.equal(owned.state, 'acquired', 'a completed receipt plus a listing; both kinds are reported');
+});
+t('[8] non-Latin titles are not collapsed; same title with different product ids stays distinct; matches are tentative', () => {
+  assert.equal(normalizeTitle('星之海'), '星之海'); assert.notEqual(normalizeTitle('星之海'), normalizeTitle('月之谷'));
+  assert.equal(normalizeTitle('!!!'), ''); assert.equal(baseTitle('Édition Spéciale'), baseTitle('édition spéciale'));
+  const epic = epicTransactions(); epic.records = [{orderId: 'Z-1', title: '星之海', date: '2026-02-01', kind: 'game', status: 'completed', acquisition: 'purchase'}, {orderId: 'Z-2', title: '!!!', date: '2026-02-01', kind: 'game', status: 'completed', acquisition: 'purchase'}]; epic.diagnostics.expectedCount = 2;
+  const gog = gogWishlist(); gog.records = [{productId: '5', title: '月之谷'}, {productId: '6', title: '???'}, {productId: '7', title: '星之海'}]; gog.diagnostics.expectedCount = 3;
+  const home = mkHome(all); assert.equal(save(home, epic).applied, true); assert.equal(save(home, gog).applied, true);
+  const s = summarizeStoreEvidence({home, now: NOW});
+  assert.deepEqual(s.wishlistOwnedElsewhere.map(w => w.title), ['星之海'], 'only the genuinely equal title matches; empty keys never match');
+  assert.equal(s.wishlistOwnedElsewhere[0].tentative, true);
+  const lib = gogLibrary(); lib.records = [{productId: '11', title: 'Twin Title', kind: 'game', hidden: false}, {productId: '12', title: 'Twin Title', kind: 'game', hidden: false}, {title: 'Pasted Entry', kind: 'game', hidden: null}]; lib.diagnostics = {pagesVisited: 1, pagesPending: 0, filters: 'none', hiddenIncluded: true, expectedCount: 3};
+  const h2 = mkHome(all); assert.equal(save(h2, lib).applied, true, 'ids are optional for a pasted list');
+  const games = summarizeStoreEvidence({home: h2, now: NOW}).acquisition.gog.games;
+  assert.equal(games.filter(g => g.title === 'Twin Title').length, 2, 'two products with one title stay separate'); assert.deepEqual(games.find(g => g.title === 'Pasted Entry').productIds, []);
+  const orders = gogOrders(); orders.records = [{orderId: 'O-1', productId: '11', title: 'Twin Title', date: '2026-02-20', kind: 'game', status: 'completed', acquisition: 'purchase'}, {orderId: 'O-2', title: 'Pasted Entry', date: '2026-02-20', kind: 'game', status: 'completed', acquisition: 'free-claim'}]; orders.diagnostics.expectedCount = 2;
+  save(h2, orders);
+  const merged = summarizeStoreEvidence({home: h2, now: NOW}).acquisition.gog.games;
+  assert.equal(merged.filter(g => g.title === 'Twin Title').length, 2); assert.equal(merged.filter(g => g.title === 'Pasted Entry').length, 1, 'an id-less row joins the one matching product');
+});
+t('[9] a complete claim needs the page\'s own count; without one the capture is partial and still useful', () => {
+  const e = clone(epicWishlist()); delete e.diagnostics.expectedCount;
+  assert.match(validateStoreEnvelope(e).errors.join(';'), /needs diagnostics.expectedCount/);
+  const p = clone(e); p.coverage = 'partial'; assert.deepEqual(validateStoreEnvelope(p).errors, []);
+  const g = clone(gogLibrary()); g.records = g.records.map(r => ({title: r.title, kind: r.kind, hidden: r.hidden})); assert.deepEqual(validateStoreEnvelope(g).errors, [], 'a library without ids is valid (complete only with a matching observed count)');
+});
+t('[docs] the aggregate read can be scoped so a store declined this session is never read', () => {
+  const s = summarizeStoreEvidence({home: populated(), now: NOW, stores: ['gog']});
+  assert.equal(s.stores.epic.requested, false); assert.deepEqual(s.stores.epic.snapshots, {}); assert.equal(s.stores.steam.authorized, false);
+  assert.equal(s.acquisition.epic.games.length, 0); assert.ok(s.acquisition.gog.games.length > 0);
 });
 
 fs.rmSync(root, {recursive: true, force: true});

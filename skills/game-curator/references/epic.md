@@ -17,10 +17,10 @@ Open every page of the history (use the page's own paging or "show more"; note a
 
 - `kind`: `game`, `dlc`, `consumable`, `gift`, `redemption`, `subscription`, `other`, `unknown`. Add-ons, in-game currency and subscriptions are not games.
 - `status`: `completed`, `refunded`, `cancelled`, `unknown`. A refunded row is not ownership.
-- `acquisition`: `purchase`, `free-claim` (a zero-cost receipt such as a weekly giveaway), `code-redemption`, `gift`, `subscription`, `unknown`. Use `unknown` rather than guessing.
+- `acquisition`: `purchase`, `free-claim` (a zero-cost receipt such as a weekly giveaway), `code-redemption`, `gift-received`, `gift-sent`, `gift-unknown` (direction not shown), `subscription`, `unknown`. Use `unknown` or `gift-unknown` rather than guessing; only a received gift is the user's own.
 - `date` is `YYYY-MM-DD` or `null`; `evidenceText` is a short excerpt (at most 200 characters) that supports the classification. Never include payment method digits, e-mail or address.
 - Put in `diagnostics.dateRangeObserved` the earliest and latest dates you saw; a history that begins mid-way is `partial`.
-- Complete means every page was visited with no filter and the stated count matches. Otherwise declare `partial`, and say in `warnings` what is missing (for example a date filter you could not clear).
+- Complete means every page was visited with no filter and the page's own stated count equals the unique records; without a stated count, declare `partial`. Otherwise declare `partial`, and say in `warnings` what is missing (for example a date filter you could not clear).
 
 ## Wishlist: what to record
 

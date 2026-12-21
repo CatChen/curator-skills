@@ -24,7 +24,9 @@ const ALIAS = /^[A-Za-z0-9_-]{1,64}$/;
 const COVERAGE_RANK = {complete: 2, partial: 1, unknown: 0};
 const KINDS = ['game', 'dlc', 'pack', 'consumable', 'gift', 'redemption', 'subscription', 'other', 'unknown'];
 const STATUSES = ['completed', 'refunded', 'cancelled', 'unknown'];
-const ACQUISITIONS = ['purchase', 'free-claim', 'code-redemption', 'gift', 'subscription', 'unknown'];
+// A gift is one of three different facts: received (the user's own acquisition), sent (someone else's), or direction not recorded. Only a received
+// gift can count as the user's ownership; the other two stay uncertain evidence.
+const ACQUISITIONS = ['purchase', 'free-claim', 'code-redemption', 'gift-received', 'gift-sent', 'gift-unknown', 'subscription', 'unknown'];
 // What a snapshot is evidence OF. Set by the saver from the source, never taken from the caller: a transaction listing is acquisition evidence, not
 // authoritative current entitlements, and an absent row is never proof of non-ownership.
 const EVIDENCE = {'epic/transactions': 'acquisition-history', 'gog/orders': 'acquisition-history', 'gog/library': 'collection-listing', 'epic/wishlist': 'wishlist-membership', 'gog/wishlist': 'wishlist-membership'};
@@ -63,13 +65,14 @@ const SOURCE_CONTRACTS = {
   'gog/library': {
     keys: ['productId', 'title', 'kind', 'hidden', 'evidenceText'],
     check(r, i, e) {
-      if (!(typeof r.productId === 'string' && /^\d{1,20}$/.test(r.productId))) e.push(`record ${i} has an invalid productId`);
+      // productId is optional so a pasted or exported list without ids can still be saved (as partial or counted complete); ids are never invented.
+      if (!(r.productId === undefined || r.productId === null || (typeof r.productId === 'string' && /^\d{1,20}$/.test(r.productId)))) e.push(`record ${i} has an invalid productId`);
       if (!text(r.title)) e.push(`record ${i} has an invalid title`);
       if (!KINDS.includes(r.kind)) e.push(`record ${i} has an invalid kind`);
       if (!(r.hidden === true || r.hidden === false || r.hidden === null)) e.push(`record ${i} hidden must be true, false or null (unknown)`);
       if (!optText(r.evidenceText, 200)) e.push(`record ${i} has an invalid evidenceText`);
     },
-    id: r => r.productId,
+    id: r => r.productId ?? r.title.toLowerCase(),
   },
   'epic/wishlist': {
     keys: ['title', 'offerId', 'slug', 'pageStatus', 'evidenceText'],
@@ -105,7 +108,7 @@ export function validateStoreEnvelope(input, {expectCount} = {}) {
   if (!isIso(input.capturedAt)) errors.push('capturedAt must be an ISO-8601 UTC timestamp');
   if (!(typeof input.method === 'string' && /^[a-z0-9-]{1,48}$/.test(input.method))) errors.push('method must be a short lowercase label (for example browser-dom-agent or user-export)');
   if (!(input.coverage in COVERAGE_RANK)) errors.push('coverage must be complete, partial or unknown');
-  if (!(Array.isArray(input.warnings) && input.warnings.every(w => typeof w === 'string' && w.length <= 400))) errors.push('warnings must be an array of short strings');
+  if (!(Array.isArray(input.warnings) && input.warnings.length <= 20 && input.warnings.every(w => text(w, 400)))) errors.push('warnings must be at most 20 short, non-empty strings without payment- or contact-like text');
   if (!isPlain(input.account) || Object.keys(input.account).join() !== 'alias' || !ALIAS.test(input.account.alias ?? '')) errors.push('account must be {alias} with a local alias of 1-64 letters, digits, - or _ (the user\'s own label, never a store account id)');
   if (!Array.isArray(input.records)) errors.push('records must be an array');
   const d = isPlain(input.diagnostics) ? input.diagnostics : null;
@@ -118,8 +121,9 @@ export function validateStoreEnvelope(input, {expectCount} = {}) {
   for (const k of ['pagesVisited', 'pagesPending', 'expectedCount']) if (k in d && !count(d[k])) errors.push(`diagnostics.${k} must be a non-negative integer`);
   if ('filters' in d && !['none', 'active', 'unknown'].includes(d.filters)) errors.push('diagnostics.filters must be none, active or unknown');
   if ('hiddenIncluded' in d && !['true', 'false', 'unknown'].includes(String(d.hiddenIncluded))) errors.push('diagnostics.hiddenIncluded must be true, false or unknown');
-  if ('dateRangeObserved' in d && !(isPlain(d.dateRangeObserved) && isDate(d.dateRangeObserved.from) && isDate(d.dateRangeObserved.to))) errors.push('diagnostics.dateRangeObserved must be {from, to} as YYYY-MM-DD');
-  if ('notes' in d && !(typeof d.notes === 'string' && d.notes.length <= 400)) errors.push('diagnostics.notes must be a short string');
+  const dr = d.dateRangeObserved;
+  if ('dateRangeObserved' in d && !(isPlain(dr) && Object.keys(dr).sort().join() === 'from,to' && isDate(dr.from) && isDate(dr.to))) errors.push('diagnostics.dateRangeObserved must be exactly {from, to} as YYYY-MM-DD');
+  if ('notes' in d && !text(d.notes, 400)) errors.push('diagnostics.notes must be a short string without payment- or contact-like text');
 
   // Records: strict keys, per-source checks, then repeated records. An exact repeat (typical of page overlap) is removed with a warning; two
   // different records with the same identity are ambiguous and refuse the capture instead of choosing one.
@@ -144,15 +148,33 @@ export function validateStoreEnvelope(input, {expectCount} = {}) {
   if (input.coverage === 'complete') {
     if (!(count(d.pagesVisited) && d.pagesVisited >= 1 && d.pagesPending === 0)) errors.push('coverage complete needs diagnostics.pagesVisited >= 1 and pagesPending 0');
     if (d.filters !== 'none') errors.push('coverage complete needs diagnostics.filters "none" (an unfiltered view)');
-    if (d.expectedCount !== undefined && d.expectedCount !== records.length) errors.push(`coverage complete but expectedCount ${d.expectedCount} differs from ${records.length} unique records`);
+    // The page's own stated count is the independent criterion. A source that shows no count cannot be proven complete: declare partial instead.
+    if (!count(d.expectedCount)) errors.push('coverage complete needs diagnostics.expectedCount, the count the page itself showed; if the page shows none, declare partial');
+    else if (d.expectedCount !== records.length) errors.push(`coverage complete but expectedCount ${d.expectedCount} differs from ${records.length} unique records`);
     if (`${store}/${source}` === 'gog/library' && String(d.hiddenIncluded) !== 'true') errors.push('a GOG library is complete only when hidden entries were included (diagnostics.hiddenIncluded true)');
   }
   if (errors.length) return {errors, env: null};
   return {errors, env: {format: STORE_FORMAT, version: 1, store, source, capturedAt: input.capturedAt, method: input.method, coverage: input.coverage, warnings,
-    diagnostics: Object.fromEntries(dKeys.filter(k => k in d).map(k => [k, d[k]])), account: {alias: input.account.alias}, records}};
+    // Rebuilt from validated primitives only: nothing nested or unexpected is copied from the caller's object.
+    diagnostics: Object.fromEntries(dKeys.filter(k => k in d).map(k => [k, k === 'dateRangeObserved' ? {from: dr.from, to: dr.to} : d[k]])), account: {alias: input.account.alias}, records}};
 }
 
-export const storeCacheDir = (home, store) => path.join(path.dirname(home.cache), store);
+export const storeCacheDir = (home, store) => path.join(home.home, 'cache', store);
+
+// The cache directory for one store (epic, gog, or steam for the read side), validated BEFORE anything is read, created or written. The Curator Home
+// may itself be a link (a user may keep it in a synced folder), but `cache` and `cache/<name>` must be plain directories inside it: a symbolic link
+// at either level, even one that points to another place, is refused, and an existing directory must resolve exactly to <real home>/cache/<name>.
+export function safeCacheDir(home, name) {
+  const homeReal = (() => { try { return fs.realpathSync(home.home); } catch { throw new Error('the Curator Home is not accessible; nothing was read or written'); } })();
+  const dir = path.join(home.home, 'cache', name);
+  for (const p of [path.join(home.home, 'cache'), dir]) {
+    let st;
+    try { st = fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') continue; throw new Error(`cannot inspect ${p} (${e.code ?? e.message}); nothing was read or written`); }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${p} is not a plain directory inside the Curator Home (a symbolic link or file is refused); nothing was read or written`);
+  }
+  if (fs.existsSync(dir) && fs.realpathSync(dir) !== path.join(homeReal, 'cache', name)) throw new Error('the cache directory resolves outside the Curator Home; nothing was read or written');
+  return dir;
+}
 
 // Consent for ONE store's cache. The scope is read from settings.json on every call; steamCache (and a missing key) is never consent.
 export function checkStoreAuthorized(home, store) {
@@ -162,59 +184,113 @@ export function checkStoreAuthorized(home, store) {
   return s;
 }
 
-function readExisting(file) {
+// Open without following a link and parse. Returns null when absent; throws when present but unusable so it is preserved untouched.
+function readFileSafe(file) {
   let fd;
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error(`existing cache file is not readable (${e.code ?? e.message}); nothing was changed`); }
+  try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error(`existing cache file ${path.basename(file)} is not readable (${e.code ?? e.message}); nothing was changed`); }
   try {
-    if (!fs.fstatSync(fd).isFile()) throw new Error('existing cache path is not a regular file; nothing was changed');
-    const bytes = fs.readFileSync(fd);
-    try { return {bytes, value: JSON.parse(bytes.toString('utf8'))}; } catch { throw new Error('the existing cache file is malformed JSON; it was preserved and nothing was changed'); }
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`existing cache path ${path.basename(file)} is not a regular file; nothing was changed`);
+    return fs.readFileSync(fd);
   } finally { fs.closeSync(fd); }
 }
+export function readStoreFile(file) {
+  const bytes = readFileSafe(file);
+  if (!bytes) return null;
+  try { return {bytes, value: JSON.parse(bytes.toString('utf8'))}; } catch { throw new Error(`the cache file ${path.basename(file)} is malformed JSON; it was preserved and nothing was changed`); }
+}
+
+// A SAVED file is an envelope plus fields the saver adds. Re-validate it with the same contract (and check those fields) so nothing downstream
+// ever derives anything from a malformed, foreign, source-mismatched or hand-edited file. Returns {errors, env}.
+export function validateSavedStoreFile(v, {store, source} = {}) {
+  if (!isPlain(v)) return {errors: ['not an object'], env: null};
+  const {evidence, savedAt, recordCount, recordsSha256, ...envelope} = v;
+  const r = validateStoreEnvelope(envelope);
+  if (!r.env) return r;
+  const errors = [];
+  if (store && (r.env.store !== store || r.env.source !== source)) errors.push(`this file is a ${r.env.store}/${r.env.source} capture, not ${store}/${source}`);
+  if (evidence !== EVIDENCE[`${r.env.store}/${r.env.source}`]) errors.push('evidence kind does not match the source');
+  if (recordCount !== r.env.records.length || recordsSha256 !== sha256(JSON.stringify(r.env.records))) errors.push('record count or checksum does not match the records (edited or damaged file)');
+  if (!isIso(savedAt)) errors.push('savedAt is missing or invalid');
+  return {errors, env: errors.length ? null : r.env, saved: {evidence, savedAt}};
+}
+
+const t = x => Date.parse(x.capturedAt);
+// a is at least as strong as b and not older: the only case in which a may take b's place.
+const atLeast = (a, b) => COVERAGE_RANK[a.coverage] >= COVERAGE_RANK[b.coverage] && t(a) >= t(b);
 
 function privateDir(dir, home) {
+  fs.mkdirSync(path.dirname(dir), {recursive: true, mode: 0o700});
   fs.mkdirSync(dir, {recursive: true, mode: 0o700});
-  const st = fs.lstatSync(dir);
-  if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('the cache directory is not a plain directory');
-  const real = fs.realpathSync(dir), homeReal = fs.realpathSync(path.dirname(home.cache));
-  if (!real.startsWith(homeReal + path.sep)) throw new Error('the cache directory resolves outside the Curator Home');
+  safeCacheDir(home, path.basename(dir)); // validated again after creation, before the first write
 }
 
 // Decide and (when apply) write. Returns a plan/result object and never throws for a policy refusal: {action: 'refused', reason}.
-export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = false, expectCount, allowAccountChange = false} = {}) {
+// Files per source: <source>.json (canonical) and <source>.partial.json (a weaker or newer-but-weaker capture kept apart). Both are compared with
+// the incoming capture; neither is ever overwritten or removed by something that is not at least as strong and as new.
+export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = false, expectCount, allowAccountChange = false, hooks = {}} = {}) {
   const {errors, env} = validateStoreEnvelope(input, {expectCount});
   if (!env) return {action: 'refused', reason: 'validation failed', errors};
   checkStoreAuthorized(home, env.store); // throws: consent is checked before anything under the cache is touched
-  const dir = storeCacheDir(home, env.store), canonical = path.join(dir, `${env.source}.json`), sibling = path.join(dir, `${env.source}.partial.json`);
-  const existing = readExisting(canonical);
+  const dir = safeCacheDir(home, env.store); // throws: the destination is validated before anything is read, created or written
+  const file = n => path.join(dir, n), canonical = file(`${env.source}.json`), sibling = file(`${env.source}.partial.json`);
   const out = {store: env.store, source: env.source, coverage: env.coverage, records: env.records.length, warnings: env.warnings, curatorHome: home.home, target: canonical, evidence: EVIDENCE[`${env.store}/${env.source}`]};
-  let action = 'create', target = canonical;
-  if (existing) {
-    const old = existing.value;
-    if (old?.format !== STORE_FORMAT || old?.store !== env.store || old?.source !== env.source || !isIso(old?.capturedAt)) return {...out, action: 'refused', reason: 'the existing cache file is not a recognized capture of this source; it was preserved and nothing was changed'};
-    if (old.account?.alias !== env.account.alias && !allowAccountChange) return {...out, action: 'refused', reason: `account alias differs from the cached one (${old.account?.alias} vs ${env.account.alias}); captures of different accounts are never merged or replaced silently. Ask the user; if they confirm the change, repeat with --allow-account-change`};
-    if (Date.parse(env.capturedAt) < Date.parse(old.capturedAt)) return {...out, action: 'refused', reason: 'the capture is older than the cached one'};
-    if (COVERAGE_RANK[env.coverage] >= COVERAGE_RANK[old.coverage] || old.account?.alias !== env.account.alias) action = 'replace';
-    else { action = 'partial-sibling'; target = sibling; } // weaker evidence is kept apart and never displaces the stronger canonical snapshot
+  const refuse = reason => ({...out, action: 'refused', reason});
+  const load = (f, source) => {
+    const r = readStoreFile(f);
+    if (!r) return null;
+    const v = validateSavedStoreFile(r.value, {store: env.store, source});
+    if (!v.env) return {bad: `the existing ${path.basename(f)} is not a valid capture of this source (${v.errors[0]}); it was preserved and nothing was changed`};
+    return {...r, env: v.env};
+  };
+  const C = load(canonical, env.source), S = load(sibling, env.source);
+  for (const x of [C, S]) if (x?.bad) return refuse(x.bad);
+
+  // Account continuity across the whole store: every source of one store belongs to one confirmed alias. A different alias anywhere is a conflict,
+  // never combined; after an explicit confirmation the older account's data is kept apart (renamed), not merged or silently overwritten.
+  const others = [];
+  for (const src of STORE_SOURCES[env.store]) if (src !== env.source) for (const n of [`${src}.json`, `${src}.partial.json`]) {
+    let r = null; try { r = readStoreFile(file(n)); } catch { /* unusable files of other sources are not ours to judge */ }
+    if (r?.value?.account?.alias && r.value.account.alias !== env.account.alias) others.push(n);
   }
-  const file = {...env, evidence: out.evidence, savedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), recordCount: env.records.length, recordsSha256: sha256(JSON.stringify(env.records))};
-  const body = JSON.stringify(file, null, 1) + '\n';
-  const plan = {...out, action, target, replacesCapturedAt: existing?.value.capturedAt ?? null, replacesCoverage: existing?.value.coverage ?? null,
-    accountChanged: !!existing && existing.value.account?.alias !== env.account.alias};
+  const sameSourceOld = [C, S].filter(x => x && x.env.account.alias !== env.account.alias);
+  const changed = others.length > 0 || sameSourceOld.length > 0;
+  if (changed && !allowAccountChange) return refuse(`this ${env.store} capture's account alias (${env.account.alias}) differs from the one already cached (${[...sameSourceOld.map(x => x.env.account.alias), ...others].join(', ')}); different accounts are never merged or replaced silently. Ask the user; if they confirm the change, repeat with --allow-account-change (the older account's files are kept apart)`);
+
+  let action = 'create', target = canonical, removeSibling = false;
+  const archive = [];
+  if (sameSourceOld.length) {
+    for (const x of sameSourceOld) {
+      const isPartial = x === S, name = `${env.source}.account-${x.env.account.alias}${isPartial ? '.partial' : ''}.json`;
+      if (fs.existsSync(file(name))) return refuse(`${name} already exists; nothing was changed`);
+      archive.push([x === S ? sibling : canonical, file(name)]);
+    }
+    action = 'replace';
+  } else if (C) {
+    if (atLeast(env, C.env)) { action = 'replace'; removeSibling = !!S && atLeast(env, S.env); }
+    else if (COVERAGE_RANK[env.coverage] >= COVERAGE_RANK[C.env.coverage]) return refuse('the capture is older than the cached one');
+    else if (!S || atLeast(env, S.env)) { action = 'partial-sibling'; target = sibling; }
+    else return refuse('the capture is weaker and older than the cached evidence (canonical and partial), so nothing was changed');
+  } else if (S) removeSibling = atLeast(env, S.env);
+  const saved = {...env, evidence: out.evidence, savedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), recordCount: env.records.length, recordsSha256: sha256(JSON.stringify(env.records))};
+  const body = JSON.stringify(saved, null, 1) + '\n';
+  const plan = {...out, action, target, replacesCapturedAt: C?.env.capturedAt ?? null, replacesCoverage: C?.env.coverage ?? null, accountChanged: changed,
+    keepsApart: archive.map(([, to]) => path.basename(to)), removesPartialSibling: removeSibling && !!S};
   if (!apply) return {...plan, applied: false};
   privateDir(dir, home);
-  const tmp = path.join(dir, `.${env.source}.${process.pid}.tmp`);
+  const tmp = file(`.${env.source}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, body, {flag: 'wx', mode: 0o600});
   try {
-    // Refuse if the canonical file changed since it was read (a concurrent writer): re-read and compare bytes.
-    const again = readExisting(canonical);
-    if ((again?.bytes.toString('hex') ?? null) !== (existing?.bytes.toString('hex') ?? null)) throw new Error('the cache file changed while the capture was prepared; nothing was written');
+    hooks.beforeCommit?.(); // test seam for the read-to-rename window
+    // Concurrency: BOTH files this decision rested on must be byte-identical to what was read.
+    const same = (f, x) => (readFileSafe(f)?.toString('hex') ?? null) === (x?.bytes.toString('hex') ?? null);
+    if (!same(canonical, C) || !same(sibling, S)) throw new Error('the cache changed while the capture was prepared; nothing was written');
+    for (const [from, to] of archive) fs.renameSync(from, to);
     fs.renameSync(tmp, target);
   } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
-  if (action === 'replace') fs.rmSync(sibling, {force: true}); // a partial sibling this script wrote is superseded by a capture at least as strong
-  const back = readExisting(target);
-  if (!back || back.bytes.toString('utf8') !== body) throw new Error(`read-back of ${target} did not match what was written`);
-  return {...plan, applied: true, verified: true, sha256: sha256(back.bytes)};
+  if (removeSibling && S && !archive.some(([from]) => from === sibling)) fs.rmSync(sibling, {force: true}); // only a sibling this capture fully supersedes
+  const back = readFileSafe(target);
+  if (!back || back.toString('utf8') !== body) throw new Error(`read-back of ${target} did not match what was written`);
+  return {...plan, applied: true, verified: true, sha256: sha256(back)};
 }
 
 function isMain() { try { return !!process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } }
