@@ -1,6 +1,6 @@
 # Epic Games Store
 
-**Status: experimental. Dogfooded once, read-only, on one signed-in account (Transaction History Purchases and the wishlist); everything else below is untested.** Rendered wishlist collection and saving were also verified in Codex Chrome. The fixtures and validators are tested with synthetic data. Report each page, tab and field as verified, untested, needs permission, unavailable or failed; Follow the general procedure in [stores](stores.md).
+**Status: experimental.** The Purchases request and wishlist were dogfooded on one signed-in Claude in Chrome account. Rendered Purchases and wishlist collection and saving were also verified in Codex Chrome. The fixtures and validators are tested with synthetic data. Report each page, tab and field as verified, untested, needs permission, unavailable or failed; Follow the general procedure in [stores](stores.md).
 
 Shared rules (read-only collection, capability probes, the recovery procedure) are in [acquisition](acquisition.md); ownership and evidence semantics in [stores](stores.md). Steam material does not apply here.
 
@@ -26,7 +26,18 @@ Transaction History has several tabs: Purchases, In-island transactions, Gifts, 
 - **The result is always `partial`.** It covers the Purchases list only: the Gifts, Subscriptions, In-island and Code redemptions tabs are not read, so a fully exhausted receipt list is still not a complete history and never a complete Library. `diagnostics.listExhausted: true` records only that the paged list ended by its marker; it does not grant `complete`.
 - **Transfer and release.** Claude in Chrome cannot hand a result this large to disk inline ([truncation](claude-code.md#chrome)): with the user's approval use `deliver: 'download'` (file `gc-epic-transactions-<time>.json`, about 130 KB for 500 orders, created in the page with no network request), identify the file by its byte count as described there, then run the saver with `--expect-count` equal to the summary's `records`. Once complete, the tab holds only the serialized minimized envelope, with its `capturedAt` fixed: `deliver: 'download'` again within ten minutes of completion re-issues the same capture (revoking the previous object URL) without extending that window. An unfinished run expires ten minutes after its last call. Expiry is terminal like a failure, so nothing is collected again without `fresh`. **Call `release` after a successful handoff, and also when abandoning or giving up on a run**, then close your tab.
 
-The runtimes are not equal: this script was dogfooded only in Claude in Chrome on one account. Whether Codex or another runtime can run it, or should instead keep the minimized records in its host runtime and write a private staging file as its Steam collectors do, is untested; do not assume page-side requests are available, and do not claim support there until it has been dogfooded.
+This script was dogfooded in Claude in Chrome on one account. Codex Chrome uses the rendered fallback below. Its DOM evaluator did not supply page-side requests.
+
+## Codex rendered Purchases
+
+Open the verified signed-in English Purchases page from the start. Confirm the local account alias and obtain separate read and cache authorization. Import `collectTransactions(tab, {alias})` from `scripts/browser/epic-transactions.mjs` in the browser REPL, then use the [same-REPL private staging procedure](codex.md#epic-and-gog-rendered-pages). The collector reads the rendered table and its row-associated order identifier. It advances with the visible pagination controls. It deduplicates repeated orders and stops on conflicts, a repeated page, an interrupted navigation, or its page limit. It retains usable pages already read and reports the limitation.
+
+One live Chrome run reached the disabled Next control at the end of 49 pages. It saved 488 named items, one per observed order. Receipt expansion repeated the multi-item summary on the probed order. The table indicated 54 additional items without exposing their names, so they were omitted. Pagination can finish while line-item coverage remains partial.
+
+- Explicit Purchased and Refunded labels determine status. A single-item Purchased row with a visible nonzero USD price is `purchase`. A displayed zero price is retained only as a fixed evidence description because the table cannot establish a promotional claim.
+- An explicit gift label is `gift-unknown`. Offer ID and product kind remain unknown. The collector reads the Purchases tab and ignores payment details, recipient data, and the separate Gifts and Code redemptions tabs.
+- Treat a rendered record as qualified receipt evidence. The saver preserves an incumbent collected through another method and protects wider rendered coverage from an interrupted refresh. If it refuses replacement, keep the incumbent and use the new evidence in the conversation.
+
 
 ## Transactions: what to record
 
