@@ -1,6 +1,6 @@
 # GOG
 
-**Status: experimental, agent-driven, unverified against a live account.** The validators and the cache are tested with synthetic data. Page layout, pagination, hidden-item handling and field availability must be confirmed on the user's own signed-in session; report each as verified, untested, needs permission, unavailable or failed. Follow the general procedure in [stores](stores.md). GOG GALAXY is not required, and unofficial endpoints are not a baseline.
+**Status: experimental.** The rendered library pagination and empty wishlist state were verified on one signed-in Codex Chrome account. Populated wishlists, hidden-item handling, and product kind remain unverified; report each as verified, untested, needs permission, unavailable or failed. Follow the general procedure in [stores](stores.md). GOG GALAXY is not required, and unofficial endpoints are not a baseline.
 
 Shared rules (read-only collection, capability probes, the recovery procedure) are in [acquisition](acquisition.md); ownership and evidence semantics in [stores](stores.md). Steam material does not apply here.
 
@@ -15,6 +15,8 @@ Shared rules (read-only collection, capability probes, the recovery procedure) a
 Community-documented internal endpoints (for example `/account/getFilteredProducts`, `/account/wishlist/search`, `/user/data/games`, `/user/wishlist.json`; see the [community documentation](https://gogapidocs.readthedocs.io/en/latest/listing.html)) are not an official contract. Use them only where the user authorized it and this runtime supports page-side access, and never as a baseline dependency. Prefer reading the rendered pages.
 
 ## Library: what to record
+
+In Codex Chrome, the [experimental rendered collectors](codex.md#epic-and-gog-rendered-pages) can paginate the English library and recognize the explicit empty wishlist state. A populated wishlist still uses the agent-driven procedure below.
 
 `{productId, title, kind, hidden, evidenceText?}` per entry. `productId` is the numeric id the page shows (omit it, or `null`, for a pasted list that has none); `kind` is `game`, `dlc`, `pack`, `other` (soundtracks, extras) or `unknown`; `hidden` is `true`, `false` or `null` when the page does not say. Check filters and the hidden/visible toggle explicitly. Diagnostics must say whether hidden entries were included (`hiddenIncluded` true, false or unknown): the saver accepts a GOG library as `complete` only with hidden entries included, no filter, all pages visited and the page's own stated count matching the unique records; otherwise declare `partial`.
 
