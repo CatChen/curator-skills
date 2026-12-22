@@ -81,7 +81,7 @@ export async function collectLibrary(tab, {alias, maxPages = 100, pageTimeoutMs 
     diagnostics.pagesPending = first.totalPages - pagesVisited;
   }
   return {format: 'game-curator-store-export', version: 1, store: 'gog', source: 'library',
-    capturedAt: new Date().toISOString(), method: 'browser-dom-agent', coverage: 'partial',
+    capturedAt: new Date().toISOString(), method: 'browser-dom-gog-title-only', coverage: 'partial',
     warnings, diagnostics, account: {alias}, records: [...records.values()]};
 }
 
@@ -89,8 +89,21 @@ export function snapshotWishlistEmpty() {
   if (location.origin !== 'https://www.gog.com' || !/^\/(?:en\/)?account\/wishlist\/?$/.test(location.pathname)) {
     throw new Error('Open the verified GOG wishlist in English');
   }
-  return document.querySelector('.account__product-lists .empty-message__big')?.innerText.trim() ===
-    'YOUR WISHLIST IS CURRENTLY EMPTY';
+  if (location.search !== '' || location.hash !== '') return false;
+
+  const visible = element => Boolean(element && !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+    element.getClientRects().length && getComputedStyle(element).visibility === 'visible');
+  const signedIn = document.querySelector('a.menu-v3__top-bar-logged-in-only[href$="/account/wishlist"]');
+  const section = document.querySelector('.account__product-lists');
+  if (!visible(signedIn) || !visible(section) || section.closest('[aria-busy="true"]')) return false;
+
+  const message = section.querySelector('.empty-message .empty-message__big');
+  const lists = [...section.querySelectorAll('.account__products--wishlist')];
+  const ambiguous = section.querySelector(
+    '.product-row, input, select, button, [role="combobox"], [aria-busy="true"], [role="progressbar"], .is-loading'
+  );
+  return visible(message) && message.innerText.trim() === 'YOUR WISHLIST IS CURRENTLY EMPTY' &&
+    lists.length > 0 && lists.every(list => !visible(list)) && !ambiguous;
 }
 
 export async function collectEmptyWishlist(tab, {alias} = {}) {

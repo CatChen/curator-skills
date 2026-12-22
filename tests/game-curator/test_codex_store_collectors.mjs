@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import vm from 'node:vm';
 import * as epic from '../../skills/game-curator/scripts/browser/epic.mjs';
 import * as gog from '../../skills/game-curator/scripts/browser/gog.mjs';
-import {validateStoreEnvelope} from '../../skills/game-curator/scripts/save-store-capture.mjs';
+import {saveStoreCapture, validateStoreEnvelope} from '../../skills/game-curator/scripts/save-store-capture.mjs';
+import {summarizeStoreEvidence} from '../../skills/game-curator/scripts/store-evidence.mjs';
+import {epicWishlist, gogLibrary, gogWishlist} from './store-fixtures.mjs';
 
 const evaluate = (fn, location, document) => JSON.parse(JSON.stringify(
-  vm.runInNewContext(`(${fn})()`, {location, document})
+  vm.runInNewContext(`(${fn})()`, {location, document, getComputedStyle: element => ({visibility: element.visibility ?? 'visible'})})
 ));
 
 test('Epic reads only the rendered wishlist product list and keeps partial coverage', async () => {
@@ -65,18 +70,75 @@ test('GOG library retains verified pages after stalled paging', async () => {
   assert.deepEqual(validateStoreEnvelope(result).errors, []);
 });
 
-test('GOG recognizes explicit wishlist emptiness and rejects other views', async () => {
-  const document = {querySelector: selector => {
-    assert.equal(selector, '.account__product-lists .empty-message__big');
-    return {innerText: 'YOUR WISHLIST IS CURRENTLY EMPTY'};
-  }};
-  const location = {origin: 'https://www.gog.com', pathname: '/en/account/wishlist'};
-  const result = await gog.collectEmptyWishlist({playwright: {
-    evaluate: fn => evaluate(fn, location, document),
-  }}, {alias: 'gog-test'});
+function emptyWishlist({hidden = false, signedIn = true, visibleList = false,
+  hasList = true, busy = false, query = '', hash = '', contradiction = null} = {}) {
+  const element = (visible = true) => ({getClientRects: () => visible ? [{}] : [], closest: () => null});
+  const marker = {...element(!hidden), innerText: 'YOUR WISHLIST IS CURRENTLY EMPTY'};
+  const section = {...element(), closest: selector => selector.includes('aria-busy') && busy ? {} : null,
+    querySelector: selector => selector.startsWith('.empty-message') ? marker : contradiction,
+    querySelectorAll: () => hasList ? [element(visibleList)] : [],
+  };
+  const document = {querySelector: selector => selector.startsWith('a.') ? (signedIn ? element() : null) : section};
+  const location = {origin: 'https://www.gog.com', pathname: '/en/account/wishlist', search: query, hash};
+  return {playwright: {evaluate: fn => evaluate(fn, location, document)}};
+}
+
+function scratchHome(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'curator-collector-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const settings = path.join(dir, 'settings.json');
+  fs.writeFileSync(settings, JSON.stringify({version: 1,
+    persistence: {profileAndFeedback: false, steamCache: false, epicCache: true, gogCache: true}}));
+  return {home: dir, settings};
+}
+
+test('GOG recognizes the visible signed-in wishlist empty state', async () => {
+  const result = await gog.collectEmptyWishlist(emptyWishlist(), {alias: 'gog-test'});
   assert.equal(result.coverage, 'complete');
   assert.deepEqual(result.records, []);
   assert.deepEqual(validateStoreEnvelope(result).errors, []);
-  assert.throws(() => evaluate(gog.snapshotWishlistEmpty, {...location, pathname: '/en/login'}, document), /wishlist/);
-  await assert.rejects(gog.collectEmptyWishlist({playwright: {evaluate: async () => false}}, {alias: 'gog-test'}), /empty state/);
+});
+
+test('GOG refuses ambiguous empty views and preserves the complete incumbent', async t => {
+  const home = scratchHome(t);
+  const incumbent = saveStoreCapture(gogWishlist(), {home, apply: true});
+  assert.equal(incumbent.applied, true);
+  const original = fs.readFileSync(incumbent.target);
+  for (const view of [{hidden: true}, {signedIn: false}, {visibleList: true}, {hasList: false},
+    {busy: true}, {query: '?search=none'}, {hash: '#filtered'}, {contradiction: {tagName: 'INPUT'}},
+    {contradiction: {className: 'product-row'}}, {contradiction: {className: 'is-loading'}}]) {
+    await assert.rejects(async () => {
+      const capture = await gog.collectEmptyWishlist(emptyWishlist(view), {alias: 'fixture-a'});
+      saveStoreCapture(capture, {home, apply: true});
+    }, /empty state/);
+    assert.deepEqual(fs.readFileSync(incumbent.target), original);
+  }
+});
+
+test('a title-only GOG refresh preserves richer partial evidence', async t => {
+  const home = scratchHome(t);
+  const incumbent = saveStoreCapture(gogLibrary({coverage: 'partial'}), {home, apply: true});
+  assert.equal(incumbent.applied, true);
+  const original = fs.readFileSync(incumbent.target);
+  const refresh = await gog.collectLibrary(library([['Cinder Postal']]), {alias: 'fixture-a'});
+  for (const apply of [false, true]) {
+    const result = saveStoreCapture(refresh, {home, apply});
+    assert.equal(result.action, 'refused');
+    assert.match(result.reason, /discard richer/);
+    assert.deepEqual(fs.readFileSync(incumbent.target), original);
+  }
+});
+
+test('GOG title-only collection evidence is visible without derived ownership', async t => {
+  const home = scratchHome(t);
+  const capture = await gog.collectLibrary(library([['Cinder Postal']]), {alias: 'fixture-a'});
+  assert.equal(saveStoreCapture(capture, {home, apply: true}).applied, true);
+  assert.equal(saveStoreCapture(epicWishlist(), {home, apply: true}).applied, true);
+  for (const stores of [['gog'], ['epic', 'gog']]) {
+    const summary = summarizeStoreEvidence({home, stores});
+    const match = summary.acquisition.gog.games.find(entry => entry.title === 'Cinder Postal');
+    assert.equal(match.state, 'uncertain-kind');
+    assert.equal(summary.stores.gog.snapshots.library.evidence, 'collection-listing');
+    assert.deepEqual(summary.wishlistOwnedElsewhere, []);
+  }
 });

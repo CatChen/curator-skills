@@ -286,6 +286,14 @@ export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = fa
     if (C) action = 'replace'; // the foreign canonical was queued for archiving above; the new capture takes its slot
     if (Sr) removeSibling = atLeast(env, Sr.env);
   }
+  // The rendered GOG library collector cannot recover IDs or product classifications.
+  // Protect only the same-account files this plan would overwrite or remove.
+  if (env.store === 'gog' && env.source === 'library' && env.method === 'browser-dom-gog-title-only') {
+    const affected = target === sibling ? [Sr] : [Cr, removeSibling ? Sr : null];
+    if (affected.some(x => x?.env.records.some(r => r.productId || r.kind !== 'unknown' || r.hidden !== null))) {
+      return refuse('the title-only GOG library refresh would discard richer cached fields; keep the cached capture and use the new observations in this conversation');
+    }
+  }
   const saved = {...env, evidence: out.evidence, savedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), recordCount: env.records.length, recordsSha256: sha256(JSON.stringify(env.records))};
   const body = JSON.stringify(saved, null, 1) + '\n';
   const plan = {...out, action, target, replacesCapturedAt: C?.env.capturedAt ?? null, replacesCoverage: C?.env.coverage ?? null, accountChanged: changed,
