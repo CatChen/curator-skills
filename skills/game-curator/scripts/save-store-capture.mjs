@@ -303,6 +303,17 @@ export function saveStoreCapture(input, {home = resolveCuratorHome(), apply = fa
         (x.env.diagnostics.listExhausted || x.env.diagnostics.pagesVisited > env.diagnostics.pagesVisited))) {
       return refuse('the interrupted rendered Epic refresh has less paging coverage than the cached capture');
     }
+    const incomingByOrder = new Map(env.records.map(record => [record.orderId, record]));
+    if (affected.some(x => x?.env.records.some(previous => {
+      const incoming = incomingByOrder.get(previous.orderId);
+      const observedRefund = previous.status !== 'refunded' && incoming?.status === 'refunded';
+      return !incoming ||
+        (previous.date !== null && incoming.date === null) ||
+        (previous.status !== 'unknown' && incoming.status === 'unknown') ||
+        (previous.acquisition !== 'unknown' && incoming.acquisition === 'unknown' && !observedRefund);
+    }))) {
+      return refuse('the rendered Epic refresh omitted a cached order or lost known receipt fields; keep the cached capture and use the new observations in this conversation');
+    }
   }
   const saved = {...env, evidence: out.evidence, savedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), recordCount: env.records.length, recordsSha256: sha256(JSON.stringify(env.records))};
   const body = JSON.stringify(saved, null, 1) + '\n';

@@ -121,3 +121,44 @@ test('rendered fallback preserves a different incumbent and protects wider rende
   assert.match(saveStoreCapture(interrupted, {home, apply: true}).reason, /less paging coverage/);
   assert.deepEqual(fs.readFileSync(incumbent.target), rendered);
 });
+
+test('a rendered refresh preserves named orders and known receipt fields even after reaching Next disabled', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'curator-epic-refresh-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const home = {home: dir, settings: path.join(dir, 'settings.json')};
+  fs.writeFileSync(home.settings, JSON.stringify({version: 1,
+    persistence: {profileAndFeedback: false, steamCache: false, epicCache: true}}));
+  const paid = line('one', 'First', {amount: '- $9.99'});
+  const refunded = line('two', 'Second', {state: 'Refunded'});
+  const initial = await collectTransactions(browser([[paid, refunded]]), options);
+  const incumbent = saveStoreCapture(initial, {home, apply: true});
+  assert.equal(incumbent.applied, true);
+  const original = fs.readFileSync(incumbent.target);
+  const cases = [
+    [paid, line(null, 'Second', {state: 'Refunded'})],
+    [paid, line('two', 'Second', {state: 'Other'})],
+    [line('one', 'First', {amount: 'unreadable'}), refunded],
+    [line('one', 'First', {amount: '- $9.99', date: 'unreadable'}), refunded],
+  ];
+  for (const rows of cases) {
+    const incoming = await collectTransactions(browser([rows]), options);
+    assert.equal(incoming.diagnostics.listExhausted, true);
+    assert.equal(incoming.diagnostics.pagesVisited, initial.diagnostics.pagesVisited);
+    for (const apply of [false, true]) {
+      const result = saveStoreCapture(incoming, {home, apply});
+      assert.equal(result.action, 'refused');
+      assert.match(result.reason, /omitted a cached order or lost known receipt fields/);
+      assert.deepEqual(fs.readFileSync(incumbent.target), original);
+    }
+  }
+
+  const update = await collectTransactions(browser([[
+    line('one', 'First', {state: 'Refunded'}), refunded, line('three', 'Third'),
+  ]]), options);
+  assert.equal(saveStoreCapture(update, {home}).action, 'replace');
+  assert.deepEqual(fs.readFileSync(incumbent.target), original);
+  assert.equal(saveStoreCapture(update, {home, apply: true}).verified, true);
+  const saved = JSON.parse(fs.readFileSync(incumbent.target, 'utf8'));
+  assert.deepEqual(saved.records, update.records);
+  assert.equal(saved.records.find(record => record.orderId === 'one').status, 'refunded');
+});
