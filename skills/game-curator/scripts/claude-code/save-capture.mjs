@@ -226,7 +226,7 @@ export function validate(env, {account, accessScope = 'unknown'} = {}) {
 }
 
 // Is this a structurally valid wishlist envelope that can serve as the comparison baseline?
-function validExisting(e, source) {
+export function validExisting(e, source) {
   if (!e || typeof e !== 'object' || e.format !== 'game-curator-steam-export' || e.version !== 1 || e.source !== source) return false;
   if (!isIso(e.capturedAt) || typeof e.method !== 'string' || !e.method || !['partial', 'complete'].includes(e.coverage)) return false;
   if (!Array.isArray(e.warnings) || !e.diagnostics || typeof e.diagnostics !== 'object' || Array.isArray(e.diagnostics) || !Array.isArray(e.records)) return false;
