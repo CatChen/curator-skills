@@ -1,6 +1,6 @@
 # Epic Games Store
 
-**Status: experimental. Dogfooded once, read-only, on one signed-in account (Transaction History Purchases and the wishlist); everything else below is untested.** The fixtures and validators are tested with synthetic data. Report each page, tab and field as verified, untested, needs permission, unavailable or failed; Follow the general procedure in [stores](stores.md).
+**Status: experimental. Dogfooded once, read-only, on one signed-in account (Transaction History Purchases and the wishlist); everything else below is untested.** Rendered wishlist collection and saving were also verified in Codex Chrome. The fixtures and validators are tested with synthetic data. Report each page, tab and field as verified, untested, needs permission, unavailable or failed; Follow the general procedure in [stores](stores.md).
 
 Shared rules (read-only collection, capability probes, the recovery procedure) are in [acquisition](acquisition.md); ownership and evidence semantics in [stores](stores.md). Steam material does not apply here.
 
@@ -42,6 +42,8 @@ Open every page of the history (use the page's own paging or "show more"; note a
 - Complete means every page was visited with no filter and the page's own stated count equals the unique records. Epic's Purchases shows no count, so an Epic transactions capture is `partial`; an exhausted list (`diagnostics.listExhausted: true`) is a Purchases-list diagnostic, not a completeness claim. Otherwise declare `partial`, and say in `warnings` what is missing (for example a date filter you could not clear).
 
 ## Wishlist: what to record
+
+In Codex Chrome, use the [experimental rendered wishlist collector](codex.md#epic-and-gog-rendered-pages) on the verified English wishlist. It reports partial coverage.
 
 `{title, offerId?, slug?, pageStatus?, evidenceText?}`. `pageStatus` is a short label exactly as shown (for example a price tag or "Coming soon"); do not interpret it. A wishlist marks interest only.
 
