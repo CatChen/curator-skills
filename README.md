@@ -78,7 +78,7 @@ Both skills work conversationally with Codex and Claude Code. You can also provi
 
 | Skill | Data sources |
 | --- | --- |
-| [Game Curator](skills/game-curator/SKILL.md) | Steam library, wishlist, reviews and annual Replay reports; Epic Games Store and GOG library or acquisition history and wishlists (experimental); your own gaming history and feedback. |
+| [Game Curator](skills/game-curator/SKILL.md) | Steam library, wishlist, reviews and annual Replay reports; Epic Games Store transaction history and wishlist, plus GOG library, wishlist and order history (experimental); your own gaming history and feedback. |
 | [Book Curator](skills/book-curator/SKILL.md) | Goodreads CSV exports; your own reading lists, files and feedback. |
 
 **Steam:** Game Curator collects data read-only using compatible browser tools in Codex Desktop or Claude Code in the Claude desktop app (built-in browsers or Chrome integrations). Sign in yourself when needed. Collection can be partial. Other runtimes, including standalone CLI sessions, may lack browser access; you can still use existing data or your own gaming history.
