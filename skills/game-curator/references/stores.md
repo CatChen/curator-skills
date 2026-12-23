@@ -13,7 +13,7 @@ The ownership, evidence and recommendation rules here apply to every store. The 
 
 Before the first Epic or GOG cache save, obtain explicit confirmation of a local label for the signed-in account or supplied export. Propose a simple label and ask for confirmation alongside save permission if helpful. A bare yes to saving that did not include a label is insufficient. Reuse a label previously confirmed for the same account. The label is local bookkeeping, separate from Steam's verified binding.
 
-Collecting from the user's signed-in account, saving a capture, and reading a saved capture are three decisions. `epicCache` and `gogCache` in `settings.json` are separate from each other and from `steamCache`; a missing key is no consent. Reading or writing a store's cache needs its own `true`, and a current instruction can decline or revoke at any time (revocation deletes nothing). See [SKILL.md](../SKILL.md#persistence).
+Collecting from the user's signed-in account, saving a capture, and reading a saved capture are three decisions. `epicCache` and `gogCache` in `settings.json` are separate from each other and from `steamCache`; Every scope is optional. An absent key is undecided and grants no consent. An explicit false records a decline or revocation. A first store-only save can record just that store’s true setting. Reading or writing a store's cache needs its own `true`, and a current instruction can decline or revoke at any time (revocation deletes nothing). See [SKILL.md](../SKILL.md#persistence).
 
 ## Collecting, validating and saving (Epic and GOG, agent-driven)
 

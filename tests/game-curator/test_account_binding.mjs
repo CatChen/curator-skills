@@ -64,7 +64,7 @@ try {
 
   // ---- bind / change / revoke: plan first, apply only the approved plan; persistence preserved; nothing automatic
   {
-    for (const persistence of [{profileAndFeedback: true, steamCache: false}, {profileAndFeedback: false, steamCache: true}]) {
+    for (const persistence of [{profileAndFeedback: true, steamCache: false}, {profileAndFeedback: false, steamCache: true}, {gogCache: true}]) {
       const h = home({settings: {version: 1, persistence}}); const before = fs.readFileSync(h.file, 'utf8');
       const probe = probeFor(ID_A);
       const plan = planBinding(h.file, {op: 'bind', probe, alias: 'my-steam'});
@@ -105,7 +105,7 @@ try {
     ]) assert.throws(() => planBinding(h.file, {op: 'bind', probe, alias}), /./, name);
     assert.equal(fs.readFileSync(h.file, 'utf8'), before, 'refused operations change nothing');
     const none = path.join(h.root, 'absent.json'); assert.throws(() => planBinding(none, {op: 'bind', probe: good, alias: 'a'}), /settings not usable/); assert.ok(!fs.existsSync(none));
-    for (const bad of ['{', '{"version":3,"persistence":{"profileAndFeedback":true,"steamCache":true}}', '{"version":1,"persistence":{"profileAndFeedback":true}}']) { fs.writeFileSync(h.file, bad); assert.throws(() => planBinding(h.file, {op: 'bind', probe: good, alias: 'a'}), /settings not usable/); assert.equal(fs.readFileSync(h.file, 'utf8'), bad); }
+    for (const bad of ['{', '{"version":3,"persistence":{"profileAndFeedback":true,"steamCache":true}}', '{"version":1,"persistence":{"profileAndFeedback":null}}']) { fs.writeFileSync(h.file, bad); assert.throws(() => planBinding(h.file, {op: 'bind', probe: good, alias: 'a'}), /settings not usable/); assert.equal(fs.readFileSync(h.file, 'utf8'), bad); }
   }
   { // an edit between the approved plan and the apply, or a concurrent edit during it: nothing overwritten
     const h = home(), probe = probeFor(ID_A), plan = planBinding(h.file, {op: 'bind', probe, alias: 'a'});
