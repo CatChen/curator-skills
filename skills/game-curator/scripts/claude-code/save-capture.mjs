@@ -359,7 +359,8 @@ export function checkCacheAuthorized(dest, settingsPath) {
   if (target !== home && !target.startsWith(home + path.sep)) throw new Error(`Cache not authorized: ${file} does not govern ${dest} (the destination must be inside the settings record's directory)`);
   let scopes;
   try { scopes = parseCacheSettings(s); } catch { throw new Error(`Cache not authorized: ${file} is not a valid version 1 or 2 settings record`); }
-  if (!scopes.steamCache) throw new Error('Cache not authorized: settings.json has steamCache false');
+  if (scopes.steamCache !== true) throw new Error('Cache not authorized: settings.json has steamCache ' +
+    (scopes.steamCache === false ? 'false' : 'unset'));
   return file;
 }
 

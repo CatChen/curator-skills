@@ -231,6 +231,7 @@ assert.ok(!JSON.stringify(parseSettings(goodV2())).includes(ID_A), 'no identifie
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-identity-')), cache = path.join(home, 'cache', 'steam'); fs.mkdirSync(cache, {recursive: true});
   const write = o => fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify(o));
   write(goodV2()); assert.ok(checkCacheAuthorized(cache));
+  write({...goodV2(), persistence: {gogCache: true}}); assert.throws(() => checkCacheAuthorized(cache), /steamCache unset/);
   write({...goodV2(), persistence: {profileAndFeedback: true, steamCache: false}}); assert.throws(() => checkCacheAuthorized(cache), /steamCache false/, 'a binding does not authorize the cache');
   write({version: 1, persistence: {profileAndFeedback: false, steamCache: true}}); assert.ok(checkCacheAuthorized(cache));
   const bad = goodV2(); bad.steamAccount.fingerprint.salt = 'x'; write(bad); assert.throws(() => checkCacheAuthorized(cache), /not a valid/);

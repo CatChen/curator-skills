@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {b64uDecode} from './browser/identity-probe.mjs';
-import {BINDING_ALG, STORE_SCOPES, bindingKey, newSalt, readSettingsFile, saltCheckOf} from './settings.mjs';
+import {BINDING_ALG, PERSISTENCE_SCOPES, bindingKey, newSalt, readSettingsFile, saltCheckOf} from './settings.mjs';
 import {resolveCuratorHome, assertWithinSelectedHome, guardSelectedHome} from './curator-home.mjs';
 
 const ALIAS = /^[A-Za-z0-9_-]{1,64}$/;
@@ -17,13 +17,12 @@ const isPlain = o => !!o && typeof o === 'object' && !Array.isArray(o);
 const sha256 = x => crypto.createHash('sha256').update(x).digest('hex');
 // Persistence compared and hashed in ONE canonical key order (the order settingsDocument writes), so the order the keys happened to be added in
 // (for example gogCache before epicCache) never makes a correct write look like a failed read-back.
-const PERSISTENCE_ORDER = ['profileAndFeedback', 'steamCache', ...STORE_SCOPES];
-const canonPersistence = p => Object.fromEntries(PERSISTENCE_ORDER.filter(k => k in p).map(k => [k, p[k]]));
+const canonPersistence = p => Object.fromEntries(PERSISTENCE_SCOPES.filter(k => k in p).map(k => [k, p[k]]));
 const samePersistence = (a, b) => JSON.stringify(canonPersistence(a)) === JSON.stringify(canonPersistence(b));
 
 // Serialization is fixed so a rewrite changes nothing but the intended fields. A version 1 record stays version 1 (it can hold no binding).
 export function settingsDocument({version = 2, persistence, steamAccount}) {
-  // Optional store scopes are written only when the file already had them or the user just set them, in a fixed order.
+  // Persistence scopes are written only when the file already had them or the user just set them, in a fixed order.
   const p = canonPersistence(persistence);
   if (version === 1 && !steamAccount) return JSON.stringify({version: 1, persistence: p}, null, 2) + '\n';
   const doc = {version: 2, persistence: p};
@@ -111,7 +110,7 @@ export function planPersistence(file, changes, {apply = false, expect, hooks = {
   let current;
   try { current = readSettingsFile(file); } catch (e) { throw new Error(`settings not usable (nothing changed): ${e.code ?? e.message}`); }
   const keys = Object.keys(changes ?? {});
-  if (!keys.length || !keys.every(k => ['profileAndFeedback', 'steamCache', ...STORE_SCOPES].includes(k) && typeof changes[k] === 'boolean')) throw new Error('give profileAndFeedback, steamCache, epicCache and/or gogCache as true or false');
+  if (!keys.length || !keys.every(k => PERSISTENCE_SCOPES.includes(k) && typeof changes[k] === 'boolean')) throw new Error('give profileAndFeedback, steamCache, epicCache and/or gogCache as true or false');
   const {settings} = current, next = {version: settings.version, persistence: {...settings.persistence, ...changes}, steamAccount: settings.steamAccount};
   const text = settingsDocument(next);
   const plan = {op: 'persistence', file, fromVersion: settings.version, toVersion: settings.version, alias: settings.steamAccount?.alias ?? null, bindingPreserved: !!settings.steamAccount,

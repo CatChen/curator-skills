@@ -42,7 +42,35 @@ t('legacy Steam-only settings still parse and grant no store scope', () => {
 t('store scopes are strict booleans; unknown scopes and non-booleans are invalid', () => {
   assert.throws(() => parseSettings({version: 1, persistence: {profileAndFeedback: true, steamCache: true, epicCache: 'yes'}}), /invalid/);
   assert.throws(() => parseSettings({version: 1, persistence: {profileAndFeedback: true, steamCache: true, otherCache: true}}), /invalid/);
-  assert.throws(() => parseSettings({version: 1, persistence: {profileAndFeedback: true}}), /invalid/);
+  for (const key of ['profileAndFeedback', 'steamCache']) {
+    assert.throws(() => parseSettings({version: 1, persistence: {[key]: null}}), /invalid/);
+  }
+});
+t('store-only settings save and read only the chosen store and keep other choices undecided', () => {
+  for (const version of [1, 2]) {
+    assert.deepEqual(parseSettings({version, persistence: {}}).persistence, {});
+    for (const [key, capture, unavailable] of [
+      ['epicCache', epicTransactions(), gogLibrary()],
+      ['gogCache', gogLibrary(), epicTransactions()],
+    ]) {
+      const home = mkHome({[key]: true});
+      fs.writeFileSync(home.settings, JSON.stringify({version, persistence: {[key]: true}}));
+      const original = fs.readFileSync(home.settings);
+      assert.equal(save(home, capture).applied, true);
+      assert.throws(() => save(home, unavailable), /Cache not authorized/);
+      const {stores} = summarizeStoreEvidence({home});
+      assert.equal(stores[capture.store].authorized, true);
+      assert.equal(stores[unavailable.store].authorized, false);
+      assert.equal(stores.steam.authorized, false);
+      assert.deepEqual(fs.readFileSync(home.settings), original);
+      const plan = planPersistence(home.settings, {profileAndFeedback: true});
+      planPersistence(home.settings, {profileAndFeedback: true}, {apply: true,
+        expect: {settingsSha256: plan.settingsSha256, candidateSha256: plan.candidateSha256}});
+      const settings = parseSettings(JSON.parse(fs.readFileSync(home.settings, 'utf8')));
+      assert.equal(settings.version, version);
+      assert.deepEqual(settings.persistence, {profileAndFeedback: true, [key]: true});
+    }
+  }
 });
 t('a v2 settings document with a binding round-trips store scopes and legacy bytes are unchanged', () => {
   const legacy = settingsDocument({version: 1, persistence: {profileAndFeedback: true, steamCache: false}});
