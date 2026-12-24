@@ -78,12 +78,14 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 | 技能 | 数据来源 |
 | --- | --- |
-| [Game Curator](skills/game-curator/SKILL.md) | Steam 游戏库、愿望单、评测和年度回顾（Replay）；Epic Games Store 和 GOG 的游戏库或获取记录与愿望单（实验性）；你自己的游玩记录和反馈。 |
+| [Game Curator](skills/game-curator/SKILL.md) | Steam 游戏库、愿望单、评测和年度回顾（Replay）；Epic Games Store 的交易记录和愿望单，以及 GOG 的游戏库、愿望单和可选的订单记录（实验性）；你自己的游玩记录和反馈。 |
 | [Book Curator](skills/book-curator/SKILL.md) | Goodreads CSV 导出文件；你自己的阅读清单、文件和反馈。 |
 
 **Steam：** Game Curator 使用 Codex Desktop 或 Claude 桌面应用中 Claude Code 的兼容浏览器工具（内置浏览器或 Chrome 集成），以只读方式采集数据。需要登录时，请自行登录。采集结果可能不完整。其他运行环境（包括独立的命令行会话）可能无法访问浏览器；你仍然可以使用现有数据或自己的游玩记录。
 
-**Epic Games Store 和 GOG（实验性）：** Game Curator 可以使用你的 Epic 交易记录（Transaction History）和愿望单，以及 GOG 的游戏库、愿望单和订单记录，这样当你在一个商店的愿望单里有某款游戏、却已在另一个商店拥有或免费领取时，就能发现而不是重复购买。采集由 AI 自主完成，且是只读的，使用同类浏览器工具；你自己登录并完成多重验证，不会替你领取、购买或修改任何内容。校验、授权与存储代码仅用合成数据测试过；尚未用真实的 Epic 和 GOG 页面验证过采集，结果可能不完整。Epic 网站不显示你的游戏库，因此 Epic 的证据来自收据（包括免费领取），属于获取记录，而不是完整或权威的游戏库。没有找到某条记录只代表未知，不代表你没有这款游戏。跨商店的对应关系只是基于标题的参考，版本不会被悄悄合并。你也可以改为提供自己的列表，或者直接聊聊。详见 [stores](skills/game-curator/references/stores.md)、[Epic](skills/game-curator/references/epic.md) 和 [GOG](skills/game-curator/references/gog.md)。
+**Epic Games Store 和 GOG（实验性）：** Game Curator 可以使用你的 Epic 交易记录（Transaction History）和愿望单，以及 GOG 的游戏库、愿望单和可选的订单记录，这样当你在一个商店的愿望单里有某款游戏、却已在另一个商店拥有或免费领取时，就能发现而不是重复购买。采集由 AI 自主完成，且是只读的，使用同类浏览器工具；你自己登录并完成多重验证，不会替你领取、购买或修改任何内容。已在 Codex Chrome 中验证 Epic 购买记录、Epic 愿望单、GOG 游戏库和 GOG 愿望单的空白状态。Epic 通过页面请求获取购买记录的流程也已在 Claude in Chrome 中验证。采集结果可能不完整。含有条目的 GOG 愿望单及 GOG 订单记录的采集仍待验证。Epic 网站不显示你的游戏库，因此 Epic 的证据来自收据（包括免费领取），属于获取记录，而不是完整或权威的游戏库。没有找到某条记录只代表未知，不代表你没有这款游戏。跨商店的对应关系只是基于标题的参考，版本不会被悄悄合并。你也可以改为提供自己的列表，或者直接聊聊。详见 [stores](skills/game-curator/references/stores.md)、[Epic](skills/game-curator/references/epic.md) 和 [GOG](skills/game-curator/references/gog.md)。
+
+**升级提示：** 如果多个已安装的 Game Curator 副本共用同一个 Curator Home，请先更新所有副本，再使用省略未决定权限项的设置。旧版可能拒绝读取这类设置并停止使用该目录。已有的授权决定和账号绑定无需迁移。
 
 **Goodreads：** 在 Goodreads 的[导入／导出页面](https://www.goodreads.com/review/import)申请并下载 CSV 文件，然后将文件提供给 AI。可选的导入工具使用 Python 3。参见 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 没有内置集成；在你明确同意后，AI 可在工具允许的范围内，对你自己的账号尝试只读的临时访问，遇到任何访问限制即会停止，并改用你提供的文件或笔记。Amazon 曾显示限制 AI 访问的通知，这只是历史观察，不代表当前政策。Goodreads 的待读书架只代表阅读意向，并不一定意味着你已经拥有这些书。
 

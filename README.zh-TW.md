@@ -78,12 +78,14 @@ npx skills add CatChen/curator-skills --skill book-curator --global --agent clau
 
 | 技能 | 資料來源 |
 | --- | --- |
-| [Game Curator](skills/game-curator/SKILL.md) | Steam 遊戲收藏庫、願望清單、評論與年度回顧（Replay）；Epic Games Store 與 GOG 的遊戲庫或取得紀錄與願望清單（實驗性）；你自己的遊玩紀錄與回饋。 |
+| [Game Curator](skills/game-curator/SKILL.md) | Steam 遊戲收藏庫、願望清單、評論與年度回顧（Replay）；Epic Games Store 的交易紀錄與願望清單，以及 GOG 的遊戲庫、願望清單與選用的訂單紀錄（實驗性）；你自己的遊玩紀錄與回饋。 |
 | [Book Curator](skills/book-curator/SKILL.md) | Goodreads CSV 匯出檔案；你自己的閱讀清單、檔案與回饋。 |
 
 **Steam：** Game Curator 使用 Codex Desktop 或 Claude 桌面應用程式中 Claude Code 的相容瀏覽器工具（內建瀏覽器或 Chrome 整合功能），以唯讀方式擷取資料。需要登入時，請自行登入。擷取結果可能不完整。其他執行環境（包括獨立的命令列工作階段）可能無法存取瀏覽器；你仍然可以使用現有資料或自己的遊玩紀錄。
 
-**Epic Games Store 與 GOG（實驗性）：** Game Curator 可以使用你的 Epic 交易紀錄（Transaction History）與願望清單，以及 GOG 的遊戲庫、願望清單和訂單紀錄，這樣當你在某個商店的願望清單裡有一款遊戲、卻已在另一個商店擁有或免費領取時，就能發現而不是重複購買。擷取由 AI 自行完成，且是唯讀的，使用同類的瀏覽器工具；你自己登入並完成多重驗證，不會替你領取、購買或修改任何內容。驗證、授權與儲存程式碼僅以合成資料測試過；尚未以真實的 Epic 與 GOG 頁面驗證過擷取，結果可能不完整。Epic 網站不顯示你的遊戲庫，因此 Epic 的證據來自收據（包括免費領取），屬於取得紀錄，而不是完整或具權威性的遊戲庫。找不到某筆紀錄只代表未知，不代表你沒有這款遊戲。跨商店的對應只是依標題得出的參考，版本不會被悄悄合併。你也可以改為提供自己的清單，或直接聊聊。詳見 [stores](skills/game-curator/references/stores.md)、[Epic](skills/game-curator/references/epic.md) 與 [GOG](skills/game-curator/references/gog.md)。
+**Epic Games Store 與 GOG（實驗性）：** Game Curator 可以使用你的 Epic 交易紀錄（Transaction History）與願望清單，以及 GOG 的遊戲庫、願望清單和選用的訂單紀錄，這樣當你在某個商店的願望清單裡有一款遊戲、卻已在另一個商店擁有或免費領取時，就能發現而不是重複購買。擷取由 AI 自行完成，且是唯讀的，使用同類的瀏覽器工具；你自己登入並完成多重驗證，不會替你領取、購買或修改任何內容。已在 Codex Chrome 中驗證 Epic 購買紀錄、Epic 願望清單、GOG 遊戲庫與 GOG 願望清單的空白狀態。Epic 透過頁面請求取得購買紀錄的流程也已在 Claude in Chrome 中驗證。擷取結果可能不完整。含有項目的 GOG 願望清單及 GOG 訂單紀錄的擷取仍待驗證。Epic 網站不顯示你的遊戲庫，因此 Epic 的證據來自收據（包括免費領取），屬於取得紀錄，而不是完整或具權威性的遊戲庫。找不到某筆紀錄只代表未知，不代表你沒有這款遊戲。跨商店的對應只是依標題得出的參考，版本不會被悄悄合併。你也可以改為提供自己的清單，或直接聊聊。詳見 [stores](skills/game-curator/references/stores.md)、[Epic](skills/game-curator/references/epic.md) 與 [GOG](skills/game-curator/references/gog.md)。
+
+**升級提示：** 如果多個已安裝的 Game Curator 副本共用同一個 Curator Home，請先更新所有副本，再使用省略未決定權限項目的設定。舊版可能拒絕讀取這類設定並停止使用該目錄。既有的授權決定與帳號綁定無須移轉。
 
 **Goodreads：** 在 Goodreads 的[匯入／匯出頁面](https://www.goodreads.com/review/import)申請並下載 CSV 檔案，再將檔案提供給 AI。選用的匯入工具使用 Python 3。請參閱 [Goodreads 使用流程](skills/book-curator/references/goodreads.md)。Amazon Kindle 和 Audible 沒有內建整合；在你明確同意後，AI 可在工具允許的範圍內，對你自己的帳號嘗試唯讀的臨時存取，遇到任何存取限制即會停止，並改用你提供的檔案或筆記。Amazon 曾顯示限制 AI 存取的通知，這只是歷史觀察，不代表目前政策。Goodreads 的待讀書架只代表閱讀意願，並不一定表示你已經擁有這些書。
 
